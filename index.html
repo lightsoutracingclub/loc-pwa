@@ -1,0 +1,397 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#D9161F" id="metaThemeColor">
+  <meta name="description" content="LightsOUT Racing Club 賽道判車與 CCTV 事件即時記錄工具 (PWA)">
+
+  <!-- iOS Safari & Mobile PWA Support -->
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="LOC 判車助手">
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
+
+  <!-- Standard PWA Manifest & Favicon -->
+  <link rel="manifest" href="./manifest.json">
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg">
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
+
+  <title>LOC 判車助手 · LightsOUT Racing Club</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body data-theme="dark">
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="top-bar">
+      <div class="brand">
+        <div class="brand-badge" aria-hidden="true">
+          <div class="start-lights">
+            <span></span><span></span><span></span><span></span><span></span>
+          </div>
+          <span class="brand-loc">LOC</span>
+        </div>
+        <div class="brand-text">
+          <h1>判車助手</h1>
+          <div class="brand-sub">
+            <span class="status-dot" id="networkDot" title="連線狀態"></span>
+            <span id="networkLabel">就緒 · 可離線</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="header-actions">
+        <button type="button" class="clock-pill" id="headerClockBtn" title="切換即時 / 手動時間">
+          <span class="live-indicator" id="liveDot"></span>
+          <span id="headerClock" class="mono">00:00:00</span>
+        </button>
+        <button type="button" class="icon-btn" id="themeToggleBtn" aria-label="切換日間/夜間模式" title="切換日間高亮 / 夜間賽道模式">
+          <span id="themeIcon">☀️</span>
+        </button>
+        <button type="button" class="icon-btn" id="settingsBtn" aria-label="設定與同步" title="設定、組別管理與備份">
+          ⚙️
+        </button>
+      </div>
+    </header>
+
+    <!-- Optional PWA Install Banner -->
+    <div class="install-banner hidden" id="installBanner">
+      <div class="install-banner-text">
+        <strong>📲 安裝到手機主畫面</strong>
+        <span>支援全螢幕與斷網離線記錄</span>
+      </div>
+      <div class="install-banner-actions">
+        <button type="button" class="btn-xs btn-primary" id="installPromptBtn">立即安裝</button>
+        <button type="button" class="btn-xs btn-ghost" id="dismissInstallBtn" aria-label="關閉">✕</button>
+      </div>
+    </div>
+
+    <main class="main-content">
+      <!-- Quick Recording Panel -->
+      <section class="panel record-panel" aria-label="即時事件快速記錄">
+        <!-- Row 1: Class & Time -->
+        <div class="field-row field-row-top">
+          <div class="field-group field-class">
+            <label for="classSelect">賽事組別</label>
+            <div class="input-with-btn">
+              <select id="classSelect" aria-label="賽事組別"></select>
+              <button type="button" class="mini-btn" id="quickAddClassBtn" title="新增組別">＋</button>
+            </div>
+          </div>
+
+          <div class="field-group field-time">
+            <label for="timeInput">
+              時間
+              <span class="mode-tag" id="timeModeTag">即時</span>
+            </label>
+            <div class="input-with-btn">
+              <input
+                type="text"
+                id="timeInput"
+                class="mono time-input"
+                inputmode="numeric"
+                maxlength="8"
+                placeholder="HH:MM:SS"
+                aria-label="發生時間"
+              >
+              <button type="button" class="mini-btn" id="refreshTimeBtn" title="刷新並恢復即時時間">🕒</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Row 2: Kart Number & Turn Input -->
+        <div class="field-row field-row-mid">
+          <div class="field-group field-kart">
+            <label for="kartInput">涉及車號 <span class="hint">(留空 = N/A)</span></label>
+            <div class="kart-input-wrap">
+              <input
+                type="text"
+                id="kartInput"
+                class="mono kart-input"
+                inputmode="tel"
+                autocomplete="off"
+                placeholder="N/A"
+                aria-label="涉及車號"
+              >
+              <button type="button" class="sep-btn" data-append=", " title="加入逗號 (多車)">,</button>
+              <button type="button" class="sep-btn" data-append="/" title="加入斜線 (多車)">/</button>
+              <button type="button" class="clear-btn" id="clearKartBtn" title="清除車號" aria-label="清除車號">✕</button>
+            </div>
+          </div>
+
+          <div class="field-group field-turn-box">
+            <label for="turnInput">發生彎道 <span class="hint">(預設 T1)</span></label>
+            <div class="turn-input-wrap">
+              <input
+                type="text"
+                id="turnInput"
+                class="mono turn-input"
+                autocomplete="off"
+                value="T"
+                placeholder="T1"
+                aria-label="發生彎道"
+              >
+              <button type="button" class="clear-btn" id="resetTurnBtn" title="重設彎道" aria-label="重設彎道">↺</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Quick Turn Grid -->
+        <div class="turn-grid-wrap">
+          <div class="turn-grid" id="turnGrid" role="group" aria-label="快速選擇彎道"></div>
+        </div>
+
+        <!-- 5 Official Quick Events + Custom Event -->
+        <div class="events-section">
+          <div class="events-label">
+            <span>⚡ 點擊事件立即記錄</span>
+            <span class="events-preview mono" id="recordPreview">將記錄：T1 · N/A</span>
+          </div>
+          <div class="event-grid" id="eventGrid">
+            <button type="button" class="ev-btn ev-start" data-event="起步違規 (Starting Violation)">
+              <span class="ev-icon">🚦</span>
+              <span class="ev-text">
+                <span class="ev-zh">起步違規</span>
+                <span class="ev-en">Starting Violation</span>
+              </span>
+            </button>
+            <button type="button" class="ev-btn ev-collision" data-event="碰撞 (Collision)">
+              <span class="ev-icon">💥</span>
+              <span class="ev-text">
+                <span class="ev-zh">碰撞</span>
+                <span class="ev-en">Collision</span>
+              </span>
+            </button>
+            <button type="button" class="ev-btn ev-danger" data-event="危險駕駛 (Dangerous Driving)">
+              <span class="ev-icon">⚠️</span>
+              <span class="ev-text">
+                <span class="ev-zh">危險駕駛</span>
+                <span class="ev-en">Dangerous Driving</span>
+              </span>
+            </button>
+            <button type="button" class="ev-btn ev-flag" data-event="無視旗號 (Disregarding Flag Signals)">
+              <span class="ev-icon">🚩</span>
+              <span class="ev-text">
+                <span class="ev-zh">無視旗號</span>
+                <span class="ev-en">Flag Signals</span>
+              </span>
+            </button>
+            <button type="button" class="ev-btn ev-track" data-event="超越賽道範圍 (Track Limits)">
+              <span class="ev-icon">🛣️</span>
+              <span class="ev-text">
+                <span class="ev-zh">超越賽道範圍</span>
+                <span class="ev-en">Track Limits</span>
+              </span>
+            </button>
+            <button type="button" class="ev-btn ev-custom" id="customEventBtn">
+              <span class="ev-icon">📝</span>
+              <span class="ev-text">
+                <span class="ev-zh">其他 / 自訂</span>
+                <span class="ev-en">Custom / More</span>
+              </span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Timeline Section -->
+      <section class="panel timeline-panel" aria-label="即時事件時間軸清單">
+        <div class="timeline-header">
+          <div class="timeline-title-wrap">
+            <h2>CCTV 事件時間軸</h2>
+            <span class="count-badge mono" id="eventCountBadge">0</span>
+          </div>
+          <div class="timeline-controls">
+            <select id="filterClassSelect" class="filter-select" aria-label="篩選組別">
+              <option value="ALL">全部組別</option>
+            </select>
+            <button type="button" class="sort-btn" id="sortToggleBtn" title="切換排列順序">最新 ↓</button>
+          </div>
+        </div>
+
+        <div class="action-bar">
+          <button type="button" class="action-btn action-export" id="exportCsvBtn">
+            <span>📊</span> 導出 CSV
+          </button>
+          <button type="button" class="action-btn action-share" id="shareLogBtn">
+            <span>📤</span> 分享 / 複製
+          </button>
+          <button type="button" class="action-btn action-danger" id="clearAllBtn">
+            <span>🗑️</span> 清空
+          </button>
+        </div>
+
+        <div class="timeline-list" id="timelineList">
+          <!-- Rendered dynamically -->
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Toast with Undo -->
+  <div class="toast hidden" id="toast" role="status" aria-live="polite">
+    <span class="toast-msg" id="toastMsg"></span>
+    <button type="button" class="toast-undo hidden" id="toastUndoBtn">撤銷</button>
+  </div>
+
+  <!-- Edit Event Modal -->
+  <div class="modal-backdrop hidden" id="editModal" role="dialog" aria-modal="true" aria-labelledby="editModalTitle">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <h3 id="editModalTitle">編輯事件記錄</h3>
+        <button type="button" class="modal-close" data-close-modal="editModal" aria-label="關閉">✕</button>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" id="editEventId">
+        <div class="modal-grid-2">
+          <div class="field-group">
+            <label for="editTime">發生時間 (HH:MM:SS)</label>
+            <input type="text" id="editTime" class="mono">
+          </div>
+          <div class="field-group">
+            <label for="editClass">賽事組別</label>
+            <select id="editClass"></select>
+          </div>
+        </div>
+        <div class="modal-grid-2">
+          <div class="field-group">
+            <label for="editTurn">彎道號碼 (Turn)</label>
+            <input type="text" id="editTurn" class="mono">
+          </div>
+          <div class="field-group">
+            <label for="editKart">涉及車號 (Kart)</label>
+            <input type="text" id="editKart" class="mono" placeholder="N/A">
+          </div>
+        </div>
+        <div class="field-group">
+          <label for="editSummary">違規事件類型</label>
+          <input type="text" id="editSummary" list="eventSummarySuggestions">
+          <datalist id="eventSummarySuggestions">
+            <option value="起步違規 (Starting Violation)">
+            <option value="碰撞 (Collision)">
+            <option value="危險駕駛 (Dangerous Driving)">
+            <option value="無視旗號 (Disregarding Flag Signals)">
+            <option value="超越賽道範圍 (Track Limits)">
+            <option value="進攻不當 (Improper Attack)">
+            <option value="惡意關門防守 (Malicious Defense)">
+            <option value="蛇行防守 / 重煞區變線 (Weaving / Moving Under Braking)">
+            <option value="黃旗區域內超車 (Overtaking Under Yellow)">
+            <option value="偷步 (Jump Start)">
+          </datalist>
+        </div>
+        <div class="field-group">
+          <label for="editNote">備註 (選填，方便事後寫判罰通知書)</label>
+          <textarea id="editNote" rows="2" placeholder="例如：#12 內線頂撞 #07 尾部，待翻查 Camera 3"></textarea>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn-modal btn-danger-outline" id="editDeleteBtn">刪除記錄</button>
+        <div class="modal-footer-right">
+          <button type="button" class="btn-modal btn-ghost" data-close-modal="editModal">取消</button>
+          <button type="button" class="btn-modal btn-primary" id="editSaveBtn">儲存修改</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Custom Event Modal -->
+  <div class="modal-backdrop hidden" id="customEventModal" role="dialog" aria-modal="true" aria-labelledby="customEventTitle">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <h3 id="customEventTitle">📝 記錄其他 / 自訂事件</h3>
+        <button type="button" class="modal-close" data-close-modal="customEventModal" aria-label="關閉">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="preset-chips" id="customPresetChips">
+          <button type="button" class="chip-btn" data-preset="進攻不當 (Improper Attack)">進攻不當</button>
+          <button type="button" class="chip-btn" data-preset="進攻頂撞前車尾部 (Rear-end Bump)">頂撞前車尾部</button>
+          <button type="button" class="chip-btn" data-preset="惡意關門防守 (Malicious Defense)">惡意關門</button>
+          <button type="button" class="chip-btn" data-preset="蛇行防守 / 重煞區變線 (Weaving)">蛇行防守</button>
+          <button type="button" class="chip-btn" data-preset="黃旗區域內超車 (Overtaking Under Yellow)">黃旗超車</button>
+          <button type="button" class="chip-btn" data-preset="偷步 (Jump Start)">偷步</button>
+          <button type="button" class="chip-btn" data-preset="打滑 / 衝出賽道 (Spin / Off Track)">打滑衝出</button>
+          <button type="button" class="chip-btn" data-preset="機械故障 / 壞車 (Mechanical Issue)">壞車故障</button>
+        </div>
+        <div class="field-group" style="margin-top: 12px;">
+          <label for="customSummaryInput">事件描述</label>
+          <input type="text" id="customSummaryInput" placeholder="輸入自訂違規或事件說明...">
+        </div>
+        <div class="field-group">
+          <label for="customNoteInput">備註 (選填)</label>
+          <input type="text" id="customNoteInput" placeholder="補充說明...">
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn-modal btn-ghost" data-close-modal="customEventModal">取消</button>
+        <button type="button" class="btn-modal btn-primary" id="confirmCustomEventBtn">立即記錄</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Settings & Desktop Sync Modal -->
+  <div class="modal-backdrop hidden" id="settingsModal" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+    <div class="modal-sheet modal-sheet-tall">
+      <div class="modal-header">
+        <h3 id="settingsTitle">⚙️ 設定、組別與桌面版同步</h3>
+        <button type="button" class="modal-close" data-close-modal="settingsModal" aria-label="關閉">✕</button>
+      </div>
+      <div class="modal-body">
+        <!-- Track Turns Setting -->
+        <div class="settings-block">
+          <h4>🏁 賽道快捷彎道按鈕數量</h4>
+          <div class="turns-option-row" id="turnCountOptions">
+            <button type="button" class="seg-btn" data-turns="8">T1–T8</button>
+            <button type="button" class="seg-btn" data-turns="10">T1–T10</button>
+            <button type="button" class="seg-btn" data-turns="12">T1–T12</button>
+            <button type="button" class="seg-btn" data-turns="16">T1–T16</button>
+            <button type="button" class="seg-btn" data-turns="20">T1–T20</button>
+          </div>
+        </div>
+
+        <!-- Class Management -->
+        <div class="settings-block">
+          <h4>🏎️ 賽事組別管理</h4>
+          <div class="input-with-btn" style="margin-bottom: 10px;">
+            <input type="text" id="newClassInput" placeholder="輸入新組別名稱 (例：X30 / Mini)">
+            <button type="button" class="btn-xs btn-primary" id="addClassBtn">新增</button>
+          </div>
+          <div class="class-tags" id="classTagList"></div>
+          <button type="button" class="link-btn" id="resetClassesBtn">↺ 還原預設組別清單</button>
+        </div>
+
+        <!-- Desktop Sync / Backup -->
+        <div class="settings-block">
+          <h4>🔄 與電腦版 LOC Program 同步 / JSON 備份</h4>
+          <p class="settings-desc">
+            可匯入電腦版 <code>loc_autosave_state.json</code> 自動同步配重表組別及事件記錄，或匯出 JSON 備份供電腦版匯入。
+          </p>
+          <div class="sync-btn-row">
+            <label class="btn-modal btn-outline file-label">
+              📥 匯入 LOC JSON
+              <input type="file" id="importJsonInput" accept=".json,application/json" hidden>
+            </label>
+            <button type="button" class="btn-modal btn-outline" id="exportJsonBtn">📤 匯出 JSON 備份</button>
+          </div>
+        </div>
+
+        <!-- PWA Install Guide -->
+        <div class="settings-block">
+          <h4>📲 手機安裝 App (PWA) 指南</h4>
+          <div id="pwaInstallInfo" class="settings-desc">
+            <p><strong>iPhone (Safari)：</strong>點擊底部「分享」圖示 ⎋ → 選擇「加入主畫面」。</p>
+            <p style="margin-top:4px;"><strong>Android (Chrome)：</strong>點擊右上角選單 ⋮ → 選擇「安裝應用程式」或「加到主畫面」。</p>
+          </div>
+          <button type="button" class="btn-modal btn-primary hidden" id="settingsInstallBtn" style="margin-top:8px; width:100%;">📲 立即安裝到主畫面</button>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <span class="version-label">LOC Steward PWA v1.0</span>
+        <button type="button" class="btn-modal btn-primary" data-close-modal="settingsModal">完成</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="./app.js"></script>
+</body>
+</html>

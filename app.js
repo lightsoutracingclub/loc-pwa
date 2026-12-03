@@ -1,0 +1,1067 @@
+/* =========================================================
+   LOC 判車助手 PWA — Application Logic
+   Full parity with desktop steward_helper.py + mobile UX
+   ========================================================= */
+
+(() => {
+  "use strict";
+
+  const STORAGE_KEY = "loc_steward_pwa_state_v1";
+
+  // Exact defaults matching constants.py + steward_helper.py
+  const DEFAULT_CLASSES = [
+    "Performance Class",
+    "Development Class",
+    "Class A",
+    "Class B",
+    "Class C +",
+    "Class C",
+    "200CC 娛樂車",
+    "GX270",
+    "Rotax",
+  ];
+
+  // State
+  let state = {
+    events: [], // [{ id, time, class_name, turn, kart, summary, note }]
+    classes: [...DEFAULT_CLASSES],
+    selectedClass: DEFAULT_CLASSES[0],
+    turnCount: 12,
+    theme: "dark",
+    sortNewestFirst: true,
+    filterClass: "ALL",
+  };
+
+  let isLiveTime = true;
+  let clockTimer = null;
+  let toastTimer = null;
+  let undoAction = null;
+  let deferredInstallPrompt = null;
+
+  // DOM references
+  const $ = (id) => document.getElementById(id);
+
+  const els = {
+    metaThemeColor: $("metaThemeColor"),
+    networkDot: $("networkDot"),
+    networkLabel: $("networkLabel"),
+    headerClockBtn: $("headerClockBtn"),
+    headerClock: $("headerClock"),
+    themeToggleBtn: $("themeToggleBtn"),
+    themeIcon: $("themeIcon"),
+    settingsBtn: $("settingsBtn"),
+
+    installBanner: $("installBanner"),
+    installPromptBtn: $("installPromptBtn"),
+    dismissInstallBtn: $("dismissInstallBtn"),
+    settingsInstallBtn: $("settingsInstallBtn"),
+
+    classSelect: $("classSelect"),
+    quickAddClassBtn: $("quickAddClassBtn"),
+    timeInput: $("timeInput"),
+    timeModeTag: $("timeModeTag"),
+    refreshTimeBtn: $("refreshTimeBtn"),
+    kartInput: $("kartInput"),
+    clearKartBtn: $("clearKartBtn"),
+    turnInput: $("turnInput"),
+    resetTurnBtn: $("resetTurnBtn"),
+    turnGrid: $("turnGrid"),
+    recordPreview: $("recordPreview"),
+    eventGrid: $("eventGrid"),
+    customEventBtn: $("customEventBtn"),
+
+    eventCountBadge: $("eventCountBadge"),
+    filterClassSelect: $("filterClassSelect"),
+    sortToggleBtn: $("sortToggleBtn"),
+    exportCsvBtn: $("exportCsvBtn"),
+    shareLogBtn: $("shareLogBtn"),
+    clearAllBtn: $("clearAllBtn"),
+    timelineList: $("timelineList"),
+
+    toast: $("toast"),
+    toastMsg: $("toastMsg"),
+    toastUndoBtn: $("toastUndoBtn"),
+
+    // Edit Modal
+    editModal: $("editModal"),
+    editEventId: $("editEventId"),
+    editTime: $("editTime"),
+    editClass: $("editClass"),
+    editTurn: $("editTurn"),
+    editKart: $("editKart"),
+    editSummary: $("editSummary"),
+    editNote: $("editNote"),
+    editDeleteBtn: $("editDeleteBtn"),
+    editSaveBtn: $("editSaveBtn"),
+
+    // Custom Event Modal
+    customEventModal: $("customEventModal"),
+    customPresetChips: $("customPresetChips"),
+    customSummaryInput: $("customSummaryInput"),
+    customNoteInput: $("customNoteInput"),
+    confirmCustomEventBtn: $("confirmCustomEventBtn"),
+
+    // Settings Modal
+    settingsModal: $("settingsModal"),
+    turnCountOptions: $("turnCountOptions"),
+    newClassInput: $("newClassInput"),
+    addClassBtn: $("addClassBtn"),
+    classTagList: $("classTagList"),
+    resetClassesBtn: $("resetClassesBtn"),
+    importJsonInput: $("importJsonInput"),
+    exportJsonBtn: $("exportJsonBtn"),
+  };
+
+  // ---------------- Utilities ----------------
+  function pad2(n) {
+    return String(n).padStart(2, "0");
+  }
+
+  function nowTimeStr() {
+    const d = new Date();
+    return `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
+  }
+
+  function todayStamp() {
+    const d = new Date();
+    return `${d.getFullYear()}${pad2(d.getMonth() + 1)}${pad2(d.getDate())}`;
+  }
+
+  function genId() {
+    return `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  }
+
+  // Exact normalization logic from steward_helper.py
+  function normalizeTurn(raw) {
+    const cleaned = (raw || "").trim().toUpperCase();
+    if (!cleaned || cleaned === "T") {
+      return "T1";
+    }
+    if (/^\d+$/.test(cleaned)) {
+      return `T${cleaned}`;
+    }
+    return cleaned;
+  }
+
+  function normalizeKart(raw) {
+    const cleaned = (raw || "").trim();
+    return cleaned || "N/A";
+  }
+
+  function classifyEventType(summary) {
+    const s = (summary || "").toLowerCase();
+    if (s.includes("起步") || s.includes("starting") || s.includes("jump")) return "start";
+    if (s.includes("碰撞") || s.includes("collision")) return "collision";
+    if (s.includes("危險") || s.includes("dangerous")) return "danger";
+    if (s.includes("旗號") || s.includes("flag")) return "flag";
+    if (s.includes("賽道範圍") || s.includes("track limit")) return "track";
+    return "custom";
+  }
+
+  function haptic(pattern = 25) {
+    if (navigator.vibrate) {
+      try {
+        navigator.vibrate(pattern);
+      } catch (_) {}
+    }
+  }
+
+  function escapeHtml(str) {
+    return String(str ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function csvEscape(val) {
+    const s = String(val ?? "");
+    if (/[",\r\n]/.test(s)) {
+      return `"${s.replace(/"/g, '""')}"`;
+    }
+    return s;
+  }
+
+  // ---------------- Persistence ----------------
+  function loadState() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed.events)) {
+        state.events = parsed.events.map((ev) => ({
+          id: ev.id || genId(),
+          time: ev.time || "",
+          class_name: ev.class_name || DEFAULT_CLASSES[0],
+          turn: ev.turn || "T1",
+          kart: ev.kart || "N/A",
+          summary: ev.summary || "",
+          note: ev.note || "",
+        }));
+      }
+      if (Array.isArray(parsed.classes) && parsed.classes.length > 0) {
+        state.classes = parsed.classes;
+      }
+      if (parsed.selectedClass && state.classes.includes(parsed.selectedClass)) {
+        state.selectedClass = parsed.selectedClass;
+      } else {
+        state.selectedClass = state.classes[0];
+      }
+      if (typeof parsed.turnCount === "number" && parsed.turnCount >= 6 && parsed.turnCount <= 24) {
+        state.turnCount = parsed.turnCount;
+      }
+      if (parsed.theme === "light" || parsed.theme === "dark") {
+        state.theme = parsed.theme;
+      }
+      if (typeof parsed.sortNewestFirst === "boolean") {
+        state.sortNewestFirst = parsed.sortNewestFirst;
+      }
+    } catch (e) {
+      console.warn("Failed to load state:", e);
+    }
+  }
+
+  function saveState() {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    } catch (e) {
+      console.warn("Failed to save state:", e);
+    }
+  }
+
+  // ---------------- Theme & Network ----------------
+  function applyTheme() {
+    document.body.setAttribute("data-theme", state.theme);
+    els.themeIcon.textContent = state.theme === "dark" ? "☀️" : "🌙";
+    els.metaThemeColor.setAttribute("content", state.theme === "dark" ? "#0B0D12" : "#D9161F");
+  }
+
+  function updateNetworkStatus() {
+    const online = navigator.onLine;
+    els.networkDot.classList.toggle("offline", !online);
+    els.networkLabel.textContent = online ? "就緒 · 可離線" : "離線模式 · 本機自動存檔";
+  }
+
+  // ---------------- Live Clock ----------------
+  function setLiveMode(live) {
+    isLiveTime = live;
+    els.headerClockBtn.classList.toggle("manual", !live);
+    els.timeModeTag.classList.toggle("manual", !live);
+    els.timeModeTag.textContent = live ? "即時" : "手動";
+    if (live) {
+      const t = nowTimeStr();
+      els.timeInput.value = t;
+      els.headerClock.textContent = t;
+    }
+  }
+
+  function startClock() {
+    const tick = () => {
+      const t = nowTimeStr();
+      els.headerClock.textContent = t;
+      if (isLiveTime && document.activeElement !== els.timeInput) {
+        els.timeInput.value = t;
+      }
+    };
+    tick();
+    clockTimer = setInterval(tick, 500);
+  }
+
+  // ---------------- Render Helpers ----------------
+  function renderClassSelects() {
+    const optionsHtml = state.classes
+      .map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`)
+      .join("");
+
+    els.classSelect.innerHTML = optionsHtml;
+    if (!state.classes.includes(state.selectedClass)) {
+      state.selectedClass = state.classes[0] || "Performance Class";
+    }
+    els.classSelect.value = state.selectedClass;
+
+    els.editClass.innerHTML = optionsHtml;
+
+    // Filter dropdown includes classes currently in events + configured classes
+    const filterClasses = Array.from(
+      new Set([...state.classes, ...state.events.map((e) => e.class_name).filter(Boolean)])
+    );
+    els.filterClassSelect.innerHTML =
+      `<option value="ALL">全部組別</option>` +
+      filterClasses.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("");
+    if (state.filterClass !== "ALL" && !filterClasses.includes(state.filterClass)) {
+      state.filterClass = "ALL";
+    }
+    els.filterClassSelect.value = state.filterClass;
+  }
+
+  function renderTurnGrid() {
+    const currentNorm = els.turnInput.value.trim().toUpperCase();
+    let html = "";
+    for (let i = 1; i <= state.turnCount; i++) {
+      const label = `T${i}`;
+      const isActive = currentNorm === label;
+      html += `<button type="button" class="turn-btn${isActive ? " active" : ""}" data-turn="${label}">${label}</button>`;
+    }
+    els.turnGrid.innerHTML = html;
+  }
+
+  function updateTurnGridHighlight() {
+    const currentNorm = els.turnInput.value.trim().toUpperCase();
+    els.turnGrid.querySelectorAll(".turn-btn").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.turn === currentNorm);
+    });
+    updateRecordPreview();
+  }
+
+  function updateRecordPreview() {
+    const turn = normalizeTurn(els.turnInput.value);
+    const kart = normalizeKart(els.kartInput.value);
+    const kartDisplay = kart === "N/A" ? "N/A" : `#${kart}`;
+    els.recordPreview.textContent = `將記錄：${turn} · ${kartDisplay}`;
+  }
+
+  function renderTimeline() {
+    const total = state.events.length;
+    els.eventCountBadge.textContent = String(total);
+    els.sortToggleBtn.textContent = state.sortNewestFirst ? "最新 ↓" : "順序 ↑";
+
+    // Build indexed list preserving original chronological index
+    let items = state.events.map((ev, idx) => ({ ...ev, seq: idx + 1 }));
+    if (state.filterClass !== "ALL") {
+      items = items.filter((ev) => ev.class_name === state.filterClass);
+    }
+    if (state.sortNewestFirst) {
+      items.reverse();
+    }
+
+    if (items.length === 0) {
+      els.timelineList.innerHTML = `
+        <div class="empty-state">
+          <div class="empty-icon">🏁</div>
+          <p>${total === 0 ? "尚未記錄任何事件，點擊上方事件按鈕即可即時記時存檔。" : "此組別目前沒有事件記錄。"}</p>
+        </div>
+      `;
+      return;
+    }
+
+    els.timelineList.innerHTML = items
+      .map((ev) => {
+        const type = classifyEventType(ev.summary);
+        const kartDisplay = ev.kart && ev.kart !== "N/A" ? `#${ev.kart}` : "N/A";
+        const noteHtml = ev.note
+          ? `<div class="event-card-note">📝 ${escapeHtml(ev.note)}</div>`
+          : "";
+
+        return `
+          <article class="event-card" data-id="${escapeHtml(ev.id)}" data-type="${type}">
+            <div class="event-card-top">
+              <div class="event-meta-left">
+                <span class="ev-seq mono">#${ev.seq}</span>
+                <span class="ev-time mono">${escapeHtml(ev.time)}</span>
+                <span class="pill pill-turn mono">${escapeHtml(ev.turn)}</span>
+                <span class="pill pill-kart mono">${escapeHtml(kartDisplay)}</span>
+                <span class="pill pill-class">${escapeHtml(ev.class_name)}</span>
+              </div>
+              <div class="event-card-actions">
+                <button type="button" class="card-icon-btn" data-action="edit" data-id="${escapeHtml(ev.id)}" title="編輯" aria-label="編輯">✏️</button>
+                <button type="button" class="card-icon-btn" data-action="delete" data-id="${escapeHtml(ev.id)}" title="刪除" aria-label="刪除">🗑️</button>
+              </div>
+            </div>
+            <div class="event-card-summary">${escapeHtml(ev.summary)}</div>
+            ${noteHtml}
+          </article>
+        `;
+      })
+      .join("");
+  }
+
+  function renderSettingsModal() {
+    els.turnCountOptions.querySelectorAll(".seg-btn").forEach((btn) => {
+      btn.classList.toggle("active", Number(btn.dataset.turns) === state.turnCount);
+    });
+
+    els.classTagList.innerHTML = state.classes
+      .map(
+        (c, idx) => `
+        <span class="class-tag">
+          ${escapeHtml(c)}
+          ${state.classes.length > 1 ? `<button type="button" data-remove-class="${idx}" aria-label="移除 ${escapeHtml(c)}">✕</button>` : ""}
+        </span>
+      `
+      )
+      .join("");
+  }
+
+  // ---------------- Toast ----------------
+  function showToast(message, onUndo = null) {
+    clearTimeout(toastTimer);
+    els.toastMsg.textContent = message;
+    undoAction = onUndo;
+    els.toastUndoBtn.classList.toggle("hidden", !onUndo);
+    els.toast.classList.remove("hidden");
+    toastTimer = setTimeout(() => {
+      els.toast.classList.add("hidden");
+      undoAction = null;
+    }, onUndo ? 5000 : 2800);
+  }
+
+  // ---------------- Core Actions ----------------
+  function recordEvent(summary, note = "", triggerBtn = null) {
+    const tStr = isLiveTime ? nowTimeStr() : (els.timeInput.value.trim() || nowTimeStr());
+    if (isLiveTime) {
+      els.timeInput.value = tStr;
+    }
+
+    const clsStr = els.classSelect.value.trim() || state.classes[0] || "";
+    const kartStr = normalizeKart(els.kartInput.value);
+    const turnStr = normalizeTurn(els.turnInput.value);
+
+    const ev = {
+      id: genId(),
+      time: tStr,
+      class_name: clsStr,
+      turn: turnStr,
+      kart: kartStr,
+      summary: summary.trim(),
+      note: (note || "").trim(),
+    };
+
+    state.events.push(ev);
+    saveState();
+    renderClassSelects();
+    renderTimeline();
+
+    // Reset kart and turn matching desktop steward_helper.py behavior
+    els.kartInput.value = "";
+    els.turnInput.value = "T";
+    updateTurnGridHighlight();
+
+    // Feedback
+    haptic(28);
+    if (triggerBtn) {
+      triggerBtn.classList.remove("flash");
+      void triggerBtn.offsetWidth;
+      triggerBtn.classList.add("flash");
+    }
+
+    const shortDesc = summary.split("(")[0].trim();
+    const kartLabel = kartStr === "N/A" ? "N/A" : `#${kartStr}`;
+    showToast(`✓ 已記錄 ${tStr} · ${turnStr} · ${kartLabel} ${shortDesc}`, () => {
+      const idx = state.events.findIndex((item) => item.id === ev.id);
+      if (idx !== -1) {
+        state.events.splice(idx, 1);
+        saveState();
+        renderTimeline();
+        showToast("已撤銷剛才的記錄");
+      }
+    });
+  }
+
+  function deleteEventById(id) {
+    const idx = state.events.findIndex((e) => e.id === id);
+    if (idx === -1) return;
+    const removed = state.events.splice(idx, 1)[0];
+    saveState();
+    renderTimeline();
+    haptic(18);
+    showToast(`已刪除 ${removed.time} · ${removed.turn} 記錄`, () => {
+      state.events.splice(idx, 0, removed);
+      saveState();
+      renderTimeline();
+      showToast("已還原該筆記錄");
+    });
+  }
+
+  function clearAllEvents() {
+    if (state.events.length === 0) {
+      showToast("目前沒有任何事件記錄");
+      return;
+    }
+    if (!confirm(`確定要清空全部 ${state.events.length} 筆事件記錄嗎？`)) {
+      return;
+    }
+    const backup = [...state.events];
+    state.events = [];
+    saveState();
+    renderClassSelects();
+    renderTimeline();
+    showToast("已清空全部記錄", () => {
+      state.events = backup;
+      saveState();
+      renderClassSelects();
+      renderTimeline();
+      showToast("已還原全部記錄");
+    });
+  }
+
+  // ---------------- Modals ----------------
+  function openModal(modalEl) {
+    modalEl.classList.remove("hidden");
+  }
+
+  function closeModal(modalEl) {
+    modalEl.classList.add("hidden");
+  }
+
+  function openEditModal(id) {
+    const ev = state.events.find((e) => e.id === id);
+    if (!ev) return;
+
+    // Ensure event's class exists in edit dropdown
+    if (ev.class_name && !state.classes.includes(ev.class_name)) {
+      const opt = document.createElement("option");
+      opt.value = ev.class_name;
+      opt.textContent = ev.class_name;
+      els.editClass.appendChild(opt);
+    }
+
+    els.editEventId.value = ev.id;
+    els.editTime.value = ev.time;
+    els.editClass.value = ev.class_name;
+    els.editTurn.value = ev.turn;
+    els.editKart.value = ev.kart === "N/A" ? "" : ev.kart;
+    els.editSummary.value = ev.summary;
+    els.editNote.value = ev.note || "";
+    openModal(els.editModal);
+  }
+
+  function saveEditedEvent() {
+    const id = els.editEventId.value;
+    const ev = state.events.find((e) => e.id === id);
+    if (!ev) return;
+
+    const summary = els.editSummary.value.trim();
+    if (!summary) {
+      alert("請填寫違規事件類型！");
+      return;
+    }
+
+    ev.time = els.editTime.value.trim() || ev.time;
+    ev.class_name = els.editClass.value.trim() || ev.class_name;
+    ev.turn = normalizeTurn(els.editTurn.value);
+    ev.kart = normalizeKart(els.editKart.value);
+    ev.summary = summary;
+    ev.note = els.editNote.value.trim();
+
+    saveState();
+    renderClassSelects();
+    renderTimeline();
+    closeModal(els.editModal);
+    showToast("已更新事件記錄");
+  }
+
+  // ---------------- Export & Share ----------------
+  function exportCsv() {
+    if (state.events.length === 0) {
+      showToast("目前沒有任何事件記錄可供導出！");
+      return;
+    }
+
+    const hasNotes = state.events.some((ev) => ev.note && ev.note.trim() !== "");
+    const headers = ["發生時間", "賽事組別", "彎道號碼 (Turn)", "涉及車號", "違規事件類型"];
+    if (hasNotes) headers.push("備註");
+
+    const rows = [headers.map(csvEscape).join(",")];
+    for (const ev of state.events) {
+      const row = [
+        ev.time || "",
+        ev.class_name || "",
+        ev.turn || "",
+        ev.kart || "N/A",
+        ev.summary || "",
+      ];
+      if (hasNotes) row.push(ev.note || "");
+      rows.push(row.map(csvEscape).join(","));
+    }
+
+    // UTF-8 BOM matching desktop utf-8-sig
+    const csvContent = "\uFEFF" + rows.join("\r\n");
+    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+    const filename = `CCTV_Log_${todayStamp()}.csv`;
+
+    triggerDownload(blob, filename);
+    showToast(`已導出 ${filename}`);
+  }
+
+  async function shareOrCopySummary() {
+    if (state.events.length === 0) {
+      showToast("目前沒有任何事件記錄可分享！");
+      return;
+    }
+
+    const lines = [
+      `【LOC 判車助手 CCTV 事件記錄】(${todayStamp()})`,
+      `共 ${state.events.length} 筆事件：`,
+      "",
+    ];
+
+    state.events.forEach((ev, idx) => {
+      const kart = ev.kart && ev.kart !== "N/A" ? `#${ev.kart}` : "N/A";
+      const notePart = ev.note ? ` | 備註: ${ev.note}` : "";
+      lines.push(`${idx + 1}. [${ev.time}] ${ev.class_name} | ${ev.turn} | ${kart} — ${ev.summary}${notePart}`);
+    });
+
+    const text = lines.join("\n");
+
+    if (navigator.share) {
+      try {
+        await navigator.share({
+          title: `LOC 判車助手 CCTV 記錄 (${todayStamp()})`,
+          text,
+        });
+        return;
+      } catch (err) {
+        if (err && err.name === "AbortError") return;
+      }
+    }
+
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast("已複製事件清單文字，可直接貼上 WhatsApp / 群組！");
+    } catch (_) {
+      // Fallback textarea copy
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      ta.remove();
+      showToast("已複製事件清單文字！");
+    }
+  }
+
+  function exportJsonBackup() {
+    // Compatible with desktop loc_autosave_state.json steward_state schema
+    const payload = {
+      exported_at: new Date().toISOString(),
+      source: "LOC Steward PWA",
+      classes: state.classes,
+      steward_state: {
+        events_data: state.events.map(({ time, class_name, turn, kart, summary, note }) => ({
+          time,
+          class_name,
+          turn,
+          kart,
+          summary,
+          ...(note ? { note } : {}),
+        })),
+      },
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json;charset=utf-8" });
+    const filename = `LOC_Steward_Backup_${todayStamp()}.json`;
+    triggerDownload(blob, filename);
+    showToast(`已匯出備份 ${filename}`);
+  }
+
+  function importJsonFile(file) {
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const data = JSON.parse(String(reader.result || "{}"));
+        let importedClasses = [];
+        let importedEvents = [];
+
+        // Support desktop loc_autosave_state.json ballast_tabs
+        if (Array.isArray(data.ballast_tabs)) {
+          data.ballast_tabs.forEach((t) => {
+            if (t && t.tab_title && !importedClasses.includes(t.tab_title)) {
+              importedClasses.push(t.tab_title.trim());
+            }
+          });
+        }
+        if (Array.isArray(data.classes)) {
+          data.classes.forEach((c) => {
+            if (c && !importedClasses.includes(c)) importedClasses.push(String(c).trim());
+          });
+        }
+
+        // Support both steward_state.events_data and direct events_data
+        const rawEvents =
+          (data.steward_state && Array.isArray(data.steward_state.events_data) && data.steward_state.events_data) ||
+          (Array.isArray(data.events_data) && data.events_data) ||
+          (Array.isArray(data.events) && data.events) ||
+          [];
+
+        importedEvents = rawEvents.map((ev) => ({
+          id: genId(),
+          time: ev.time || "",
+          class_name: ev.class_name || state.selectedClass,
+          turn: ev.turn || "T1",
+          kart: ev.kart || "N/A",
+          summary: ev.summary || "",
+          note: ev.note || "",
+        }));
+
+        if (importedClasses.length > 0) {
+          state.classes = Array.from(new Set([...importedClasses, ...state.classes]));
+          state.selectedClass = importedClasses[0];
+        }
+
+        if (importedEvents.length > 0) {
+          const replace =
+            state.events.length === 0 ||
+            confirm(
+              `偵測到 ${importedEvents.length} 筆事件記錄。\n按「確定」覆蓋現有記錄，按「取消」附加合併到現有記錄後方。`
+            );
+          state.events = replace ? importedEvents : [...state.events, ...importedEvents];
+        }
+
+        saveState();
+        renderClassSelects();
+        renderSettingsModal();
+        renderTimeline();
+        showToast(
+          `同步完成：${importedClasses.length > 0 ? `已載入 ${importedClasses.length} 個組別` : ""}${
+            importedClasses.length > 0 && importedEvents.length > 0 ? "、" : ""
+          }${importedEvents.length > 0 ? `${importedEvents.length} 筆事件` : importedClasses.length === 0 ? "未發現可匯入資料" : ""}`
+        );
+      } catch (err) {
+        alert("JSON 檔案格式無效，請確認是否為 LOC 狀態檔或備份檔。");
+      }
+    };
+    reader.readAsText(file, "utf-8");
+  }
+
+  function triggerDownload(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => {
+      URL.revokeObjectURL(url);
+      a.remove();
+    }, 300);
+  }
+
+  // ---------------- Event Listeners ----------------
+  function bindEvents() {
+    window.addEventListener("online", updateNetworkStatus);
+    window.addEventListener("offline", updateNetworkStatus);
+
+    // Theme toggle
+    els.themeToggleBtn.addEventListener("click", () => {
+      state.theme = state.theme === "dark" ? "light" : "dark";
+      applyTheme();
+      saveState();
+    });
+
+    // Header clock toggle live/manual
+    els.headerClockBtn.addEventListener("click", () => {
+      setLiveMode(!isLiveTime);
+      showToast(isLiveTime ? "已恢復自動即時時間" : "已鎖定手動時間（方便翻查 CCTV 輸入）");
+    });
+
+    // Manual time edit switches to manual mode
+    els.timeInput.addEventListener("focus", () => {
+      if (isLiveTime) {
+        setLiveMode(false);
+      }
+      els.timeInput.select();
+    });
+
+    els.refreshTimeBtn.addEventListener("click", () => {
+      setLiveMode(true);
+      haptic(15);
+      showToast(`時間已刷新為 ${els.timeInput.value}`);
+    });
+
+    // Class selection
+    els.classSelect.addEventListener("change", () => {
+      state.selectedClass = els.classSelect.value;
+      saveState();
+    });
+
+    els.quickAddClassBtn.addEventListener("click", () => {
+      const name = prompt("請輸入新賽事組別名稱 (例：X30 / 200CC / Class D)：");
+      if (name && name.trim()) {
+        const cleaned = name.trim();
+        if (!state.classes.includes(cleaned)) {
+          state.classes.unshift(cleaned);
+        }
+        state.selectedClass = cleaned;
+        saveState();
+        renderClassSelects();
+        showToast(`已切換至組別：${cleaned}`);
+      }
+    });
+
+    // Kart controls
+    els.kartInput.addEventListener("input", updateRecordPreview);
+    els.kartInput.addEventListener("focus", () => els.kartInput.select());
+
+    document.querySelectorAll(".sep-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const sep = btn.dataset.append || ", ";
+        const cur = els.kartInput.value.trim();
+        if (cur && !cur.endsWith(",") && !cur.endsWith("/")) {
+          els.kartInput.value = cur + sep;
+        }
+        els.kartInput.focus();
+        updateRecordPreview();
+      });
+    });
+
+    els.clearKartBtn.addEventListener("click", () => {
+      els.kartInput.value = "";
+      els.kartInput.focus();
+      updateRecordPreview();
+    });
+
+    // Turn controls
+    els.turnInput.addEventListener("input", updateTurnGridHighlight);
+    els.turnInput.addEventListener("focus", () => {
+      if (els.turnInput.value.trim().toUpperCase() === "T") {
+        // Place cursor after T for quick numeric entry
+        setTimeout(() => els.turnInput.setSelectionRange(1, 1), 0);
+      } else {
+        els.turnInput.select();
+      }
+    });
+
+    els.resetTurnBtn.addEventListener("click", () => {
+      els.turnInput.value = "T";
+      updateTurnGridHighlight();
+    });
+
+    els.turnGrid.addEventListener("click", (e) => {
+      const btn = e.target.closest(".turn-btn");
+      if (!btn) return;
+      const chosen = btn.dataset.turn;
+      if (els.turnInput.value.trim().toUpperCase() === chosen) {
+        els.turnInput.value = "T";
+      } else {
+        els.turnInput.value = chosen;
+      }
+      haptic(12);
+      updateTurnGridHighlight();
+    });
+
+    // Quick Event buttons
+    els.eventGrid.addEventListener("click", (e) => {
+      const btn = e.target.closest(".ev-btn");
+      if (!btn) return;
+      if (btn.id === "customEventBtn") {
+        els.customSummaryInput.value = "";
+        els.customNoteInput.value = "";
+        openModal(els.customEventModal);
+        setTimeout(() => els.customSummaryInput.focus(), 80);
+        return;
+      }
+      const desc = btn.dataset.event;
+      if (desc) {
+        recordEvent(desc, "", btn);
+      }
+    });
+
+    // Custom event modal
+    els.customPresetChips.addEventListener("click", (e) => {
+      const chip = e.target.closest(".chip-btn");
+      if (!chip) return;
+      els.customSummaryInput.value = chip.dataset.preset || chip.textContent;
+      els.customSummaryInput.focus();
+    });
+
+    els.confirmCustomEventBtn.addEventListener("click", () => {
+      const desc = els.customSummaryInput.value.trim();
+      if (!desc) {
+        alert("請選擇或輸入事件描述！");
+        return;
+      }
+      const note = els.customNoteInput.value.trim();
+      closeModal(els.customEventModal);
+      recordEvent(desc, note);
+    });
+
+    // Timeline interactions
+    els.filterClassSelect.addEventListener("change", () => {
+      state.filterClass = els.filterClassSelect.value;
+      renderTimeline();
+    });
+
+    els.sortToggleBtn.addEventListener("click", () => {
+      state.sortNewestFirst = !state.sortNewestFirst;
+      saveState();
+      renderTimeline();
+    });
+
+    els.exportCsvBtn.addEventListener("click", exportCsv);
+    els.shareLogBtn.addEventListener("click", shareOrCopySummary);
+    els.clearAllBtn.addEventListener("click", clearAllEvents);
+
+    els.timelineList.addEventListener("click", (e) => {
+      const actionBtn = e.target.closest("[data-action]");
+      if (actionBtn) {
+        e.stopPropagation();
+        const { action, id } = actionBtn.dataset;
+        if (action === "delete") deleteEventById(id);
+        if (action === "edit") openEditModal(id);
+        return;
+      }
+      const card = e.target.closest(".event-card");
+      if (card) {
+        openEditModal(card.dataset.id);
+      }
+    });
+
+    // Toast undo
+    els.toastUndoBtn.addEventListener("click", () => {
+      if (typeof undoAction === "function") {
+        const fn = undoAction;
+        undoAction = null;
+        els.toast.classList.add("hidden");
+        fn();
+      }
+    });
+
+    // Edit Modal actions
+    els.editSaveBtn.addEventListener("click", saveEditedEvent);
+    els.editDeleteBtn.addEventListener("click", () => {
+      const id = els.editEventId.value;
+      closeModal(els.editModal);
+      deleteEventById(id);
+    });
+
+    // Settings Modal actions
+    els.settingsBtn.addEventListener("click", () => {
+      renderSettingsModal();
+      openModal(els.settingsModal);
+    });
+
+    els.turnCountOptions.addEventListener("click", (e) => {
+      const btn = e.target.closest(".seg-btn");
+      if (!btn) return;
+      state.turnCount = Number(btn.dataset.turns);
+      saveState();
+      renderTurnGrid();
+      renderSettingsModal();
+    });
+
+    els.addClassBtn.addEventListener("click", () => {
+      const name = els.newClassInput.value.trim();
+      if (!name) return;
+      if (!state.classes.includes(name)) {
+        state.classes.push(name);
+        saveState();
+        renderClassSelects();
+        renderSettingsModal();
+        showToast(`已新增組別：${name}`);
+      }
+      els.newClassInput.value = "";
+    });
+
+    els.newClassInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        els.addClassBtn.click();
+      }
+    });
+
+    els.classTagList.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-remove-class]");
+      if (!btn || state.classes.length <= 1) return;
+      const idx = Number(btn.dataset.removeClass);
+      state.classes.splice(idx, 1);
+      saveState();
+      renderClassSelects();
+      renderSettingsModal();
+    });
+
+    els.resetClassesBtn.addEventListener("click", () => {
+      if (confirm("確定要還原為預設賽事組別清單嗎？")) {
+        state.classes = [...DEFAULT_CLASSES];
+        state.selectedClass = state.classes[0];
+        saveState();
+        renderClassSelects();
+        renderSettingsModal();
+        showToast("已還原預設組別");
+      }
+    });
+
+    els.exportJsonBtn.addEventListener("click", exportJsonBackup);
+    els.importJsonInput.addEventListener("change", (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (file) {
+        importJsonFile(file);
+        e.target.value = "";
+      }
+    });
+
+    // Generic modal close
+    document.querySelectorAll("[data-close-modal]").forEach((btn) => {
+      btn.addEventListener("click", () => closeModal($(btn.dataset.closeModal)));
+    });
+    [els.editModal, els.customEventModal, els.settingsModal].forEach((backdrop) => {
+      backdrop.addEventListener("click", (e) => {
+        if (e.target === backdrop) closeModal(backdrop);
+      });
+    });
+
+    // PWA Install prompt handling
+    window.addEventListener("beforeinstallprompt", (e) => {
+      e.preventDefault();
+      deferredInstallPrompt = e;
+      if (!sessionStorage.getItem("loc_install_dismissed")) {
+        els.installBanner.classList.remove("hidden");
+      }
+      els.settingsInstallBtn.classList.remove("hidden");
+    });
+
+    const triggerInstall = async () => {
+      if (!deferredInstallPrompt) return;
+      deferredInstallPrompt.prompt();
+      const { outcome } = await deferredInstallPrompt.userChoice;
+      deferredInstallPrompt = null;
+      els.installBanner.classList.add("hidden");
+      els.settingsInstallBtn.classList.add("hidden");
+      if (outcome === "accepted") {
+        showToast("🎉 已開始安裝 LOC 判車助手！");
+      }
+    };
+
+    els.installPromptBtn.addEventListener("click", triggerInstall);
+    els.settingsInstallBtn.addEventListener("click", triggerInstall);
+    els.dismissInstallBtn.addEventListener("click", () => {
+      sessionStorage.setItem("loc_install_dismissed", "1");
+      els.installBanner.classList.add("hidden");
+    });
+
+    window.addEventListener("appinstalled", () => {
+      els.installBanner.classList.add("hidden");
+      els.settingsInstallBtn.classList.add("hidden");
+      showToast("✅ LOC 判車助手已安裝至主畫面！");
+    });
+  }
+
+  // ---------------- Service Worker ----------------
+  function registerServiceWorker() {
+    if ("serviceWorker" in navigator) {
+      window.addEventListener("load", () => {
+        navigator.serviceWorker.register("./sw.js").catch((err) => {
+          console.warn("SW registration failed:", err);
+        });
+      });
+    }
+  }
+
+  // ---------------- Init ----------------
+  function init() {
+    loadState();
+    applyTheme();
+    updateNetworkStatus();
+    renderClassSelects();
+    renderTurnGrid();
+    updateRecordPreview();
+    renderTimeline();
+    setLiveMode(true);
+    startClock();
+    bindEvents();
+    registerServiceWorker();
+  }
+
+  init();
+})();
