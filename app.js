@@ -24,15 +24,21 @@
     "Rotax",
   ];
 
+  const DEFAULT_SESSIONS = ["練習", "排位", "初賽", "決賽"];
+
   // State
   let state = {
-    events: [], // [{ id, time, class_name, turn, kart, summary, note }]
+    events: [], // [{ id, time, class_name, session, turn, kart, summary, note, steward, investigated }]
     classes: [...DEFAULT_CLASSES],
     selectedClass: DEFAULT_CLASSES[0],
+    sessions: [...DEFAULT_SESSIONS],
+    selectedSession: DEFAULT_SESSIONS[0],
+    stewardName: "",
     turnCount: 12,
     theme: "dark",
     sortNewestFirst: true,
     filterClass: "ALL",
+    filterSession: "ALL",
     trackCollapsed: false,
   };
 
@@ -54,7 +60,8 @@
   const els = {
     metaThemeColor: $("metaThemeColor"),
     networkDot: $("networkDot"),
-    networkLabel: $("networkLabel"),
+    headerStewardBtn: $("headerStewardBtn"),
+    headerStewardName: $("headerStewardName"),
     headerClockBtn: $("headerClockBtn"),
     headerClock: $("headerClock"),
     themeToggleBtn: $("themeToggleBtn"),
@@ -68,6 +75,8 @@
 
     classSelect: $("classSelect"),
     quickAddClassBtn: $("quickAddClassBtn"),
+    sessionSelect: $("sessionSelect"),
+    quickAddSessionBtn: $("quickAddSessionBtn"),
     timeInput: $("timeInput"),
     timeModeTag: $("timeModeTag"),
     refreshTimeBtn: $("refreshTimeBtn"),
@@ -104,6 +113,7 @@
 
     eventCountBadge: $("eventCountBadge"),
     filterClassSelect: $("filterClassSelect"),
+    filterSessionSelect: $("filterSessionSelect"),
     sortToggleBtn: $("sortToggleBtn"),
     exportCsvBtn: $("exportCsvBtn"),
     shareLogBtn: $("shareLogBtn"),
@@ -119,6 +129,8 @@
     editEventId: $("editEventId"),
     editTime: $("editTime"),
     editClass: $("editClass"),
+    editSession: $("editSession"),
+    editSteward: $("editSteward"),
     editTurn: $("editTurn"),
     editKart: $("editKart"),
     editSummary: $("editSummary"),
@@ -135,6 +147,8 @@
 
     // Settings Modal
     settingsModal: $("settingsModal"),
+    settingsStewardInput: $("settingsStewardInput"),
+    saveStewardBtn: $("saveStewardBtn"),
     turnMinusBtn: $("turnMinusBtn"),
     turnPlusBtn: $("turnPlusBtn"),
     turnCountInput: $("turnCountInput"),
@@ -145,6 +159,11 @@
     resetClassesBtn: $("resetClassesBtn"),
     importJsonInput: $("importJsonInput"),
     exportJsonBtn: $("exportJsonBtn"),
+
+    // Steward Welcome Modal
+    stewardModal: $("stewardModal"),
+    welcomeStewardInput: $("welcomeStewardInput"),
+    confirmStewardBtn: $("confirmStewardBtn"),
   };
 
   // ---------------- Utilities ----------------
@@ -234,10 +253,13 @@
           id: ev.id || genId(),
           time: ev.time || "",
           class_name: ev.class_name || DEFAULT_CLASSES[0],
+          session: ev.session || DEFAULT_SESSIONS[0],
           turn: ev.turn || "T1",
           kart: ev.kart || "N/A",
           summary: ev.summary || "",
           note: ev.note || "",
+          steward: ev.steward || "",
+          investigated: Boolean(ev.investigated),
         }));
       }
       if (Array.isArray(parsed.classes) && parsed.classes.length > 0) {
@@ -247,6 +269,17 @@
         state.selectedClass = parsed.selectedClass;
       } else {
         state.selectedClass = state.classes[0];
+      }
+      if (Array.isArray(parsed.sessions) && parsed.sessions.length > 0) {
+        state.sessions = parsed.sessions;
+      }
+      if (parsed.selectedSession && state.sessions.includes(parsed.selectedSession)) {
+        state.selectedSession = parsed.selectedSession;
+      } else {
+        state.selectedSession = state.sessions[0];
+      }
+      if (typeof parsed.stewardName === "string") {
+        state.stewardName = parsed.stewardName.trim();
       }
       if (parsed.settingsVersion === SETTINGS_VERSION && typeof parsed.turnCount === "number") {
         state.turnCount = clampTurnCount(parsed.turnCount);
@@ -283,7 +316,38 @@
   function updateNetworkStatus() {
     const online = navigator.onLine;
     els.networkDot.classList.toggle("offline", !online);
-    els.networkLabel.textContent = online ? "就緒 · 可離線" : "離線模式";
+    els.networkDot.title = online ? "已連線 · 可離線使用" : "離線模式 · 本機自動存檔";
+  }
+
+  function renderStewardIdentity() {
+    els.headerStewardName.textContent = state.stewardName || "點此設定名稱";
+    if (document.activeElement !== els.settingsStewardInput) {
+      els.settingsStewardInput.value = state.stewardName || "";
+    }
+  }
+
+  function renderSessionSelects() {
+    const optionsHtml = state.sessions
+      .map((s) => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`)
+      .join("");
+
+    els.sessionSelect.innerHTML = optionsHtml;
+    if (!state.sessions.includes(state.selectedSession)) {
+      state.selectedSession = state.sessions[0] || DEFAULT_SESSIONS[0];
+    }
+    els.sessionSelect.value = state.selectedSession;
+    els.editSession.innerHTML = optionsHtml;
+
+    const filterSessions = Array.from(
+      new Set([...state.sessions, ...state.events.map((e) => e.session).filter(Boolean)])
+    );
+    els.filterSessionSelect.innerHTML =
+      `<option value="ALL">全部節數</option>` +
+      filterSessions.map((s) => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join("");
+    if (state.filterSession !== "ALL" && !filterSessions.includes(state.filterSession)) {
+      state.filterSession = "ALL";
+    }
+    els.filterSessionSelect.value = state.filterSession;
   }
 
   // ---------------- Live Clock ----------------
@@ -393,6 +457,9 @@
     if (state.filterClass !== "ALL") {
       items = items.filter((ev) => ev.class_name === state.filterClass);
     }
+    if (state.filterSession !== "ALL") {
+      items = items.filter((ev) => (ev.session || DEFAULT_SESSIONS[0]) === state.filterSession);
+    }
     if (state.sortNewestFirst) {
       items.reverse();
     }
@@ -401,7 +468,7 @@
       els.timelineList.innerHTML = `
         <div class="empty-state">
           <div class="empty-icon">🏁</div>
-          <p>${total === 0 ? "尚未記錄任何事件，點擊上方事件按鈕即可即時記時存檔。" : "此組別目前沒有事件記錄。"}</p>
+          <p>${total === 0 ? "尚未記錄任何事件，點擊上方事件按鈕即可即時記時存檔。" : "此篩選條件目前沒有事件記錄。"}</p>
         </div>
       `;
       return;
@@ -411,21 +478,33 @@
       .map((ev) => {
         const type = classifyEventType(ev.summary);
         const kartDisplay = ev.kart && ev.kart !== "N/A" ? `#${ev.kart}` : "N/A";
+        const sessionHtml = ev.session
+          ? `<span class="pill pill-session">${escapeHtml(ev.session)}</span>`
+          : "";
+        const stewardHtml = ev.steward
+          ? `<span class="pill pill-steward">👤 ${escapeHtml(ev.steward)}</span>`
+          : "";
         const noteHtml = ev.note
           ? `<div class="event-card-note">📝 ${escapeHtml(ev.note)}</div>`
           : "";
+        const doneClass = ev.investigated ? " investigated" : "";
+        const invBtnClass = ev.investigated ? " done" : "";
+        const invBtnText = ev.investigated ? "✓ 已調查" : "已調查";
 
         return `
-          <article class="event-card" data-id="${escapeHtml(ev.id)}" data-type="${type}">
+          <article class="event-card${doneClass}" data-id="${escapeHtml(ev.id)}" data-type="${type}">
             <div class="event-card-top">
               <div class="event-meta-left">
                 <span class="ev-seq mono">#${ev.seq}</span>
                 <span class="ev-time mono">${escapeHtml(ev.time)}</span>
                 <span class="pill pill-turn mono">${escapeHtml(ev.turn)}</span>
                 <span class="pill pill-kart mono">${escapeHtml(kartDisplay)}</span>
+                ${sessionHtml}
                 <span class="pill pill-class">${escapeHtml(ev.class_name)}</span>
+                ${stewardHtml}
               </div>
               <div class="event-card-actions">
+                <button type="button" class="investigated-btn${invBtnClass}" data-action="toggle-investigated" data-id="${escapeHtml(ev.id)}" aria-pressed="${ev.investigated ? "true" : "false"}">${invBtnText}</button>
                 <button type="button" class="card-icon-btn" data-action="edit" data-id="${escapeHtml(ev.id)}" title="編輯" aria-label="編輯">✏️</button>
                 <button type="button" class="card-icon-btn" data-action="delete" data-id="${escapeHtml(ev.id)}" title="刪除" aria-label="刪除">🗑️</button>
               </div>
@@ -439,6 +518,7 @@
   }
 
   function renderSettingsModal() {
+    renderStewardIdentity();
     if (document.activeElement !== els.turnCountInput) {
       els.turnCountInput.value = String(state.turnCount);
     }
@@ -479,6 +559,7 @@
     }
 
     const clsStr = els.classSelect.value.trim() || state.classes[0] || "";
+    const sessionStr = els.sessionSelect.value.trim() || state.sessions[0] || DEFAULT_SESSIONS[0];
     const kartStr = normalizeKart(els.kartInput.value);
     const turnStr = currentTurn || DEFAULT_TURN;
 
@@ -486,40 +567,41 @@
       id: genId(),
       time: tStr,
       class_name: clsStr,
+      session: sessionStr,
       turn: turnStr,
       kart: kartStr,
       summary: summary.trim(),
       note: (note || "").trim(),
+      steward: state.stewardName || "未命名",
+      investigated: false,
     };
 
     state.events.push(ev);
     saveState();
     renderClassSelects();
+    renderSessionSelects();
     renderTimeline();
 
     // Reset kart and turn matching desktop steward_helper.py behavior
     els.kartInput.value = "";
     setTurn(DEFAULT_TURN);
 
-    // Feedback
+    // Subtle button flash + haptic (no bottom toast bar blocking timeline)
     haptic(28);
     if (triggerBtn) {
       triggerBtn.classList.remove("flash");
       void triggerBtn.offsetWidth;
       triggerBtn.classList.add("flash");
     }
+  }
 
-    const shortDesc = summary.split("(")[0].trim();
-    const kartLabel = kartStr === "N/A" ? "N/A" : `#${kartStr}`;
-    showToast(`✓ 已記錄 ${tStr} · ${turnStr} · ${kartLabel} ${shortDesc}`, () => {
-      const idx = state.events.findIndex((item) => item.id === ev.id);
-      if (idx !== -1) {
-        state.events.splice(idx, 1);
-        saveState();
-        renderTimeline();
-        showToast("已撤銷剛才的記錄");
-      }
-    });
+  function toggleInvestigated(id) {
+    const ev = state.events.find((e) => e.id === id);
+    if (!ev) return;
+    ev.investigated = !ev.investigated;
+    saveState();
+    renderTimeline();
+    haptic(15);
   }
 
   function deleteEventById(id) {
@@ -578,10 +660,19 @@
       opt.textContent = ev.class_name;
       els.editClass.appendChild(opt);
     }
+    const evSession = ev.session || DEFAULT_SESSIONS[0];
+    if (evSession && !state.sessions.includes(evSession)) {
+      const opt = document.createElement("option");
+      opt.value = evSession;
+      opt.textContent = evSession;
+      els.editSession.appendChild(opt);
+    }
 
     els.editEventId.value = ev.id;
     els.editTime.value = ev.time;
     els.editClass.value = ev.class_name;
+    els.editSession.value = evSession;
+    els.editSteward.value = ev.steward || "";
     els.editTurn.value = ev.turn;
     els.editKart.value = ev.kart === "N/A" ? "" : ev.kart;
     els.editSummary.value = ev.summary;
@@ -602,6 +693,8 @@
 
     ev.time = els.editTime.value.trim() || ev.time;
     ev.class_name = els.editClass.value.trim() || ev.class_name;
+    ev.session = els.editSession.value.trim() || ev.session || DEFAULT_SESSIONS[0];
+    ev.steward = els.editSteward.value.trim();
     ev.turn = normalizeTurn(els.editTurn.value);
     ev.kart = normalizeKart(els.editKart.value);
     ev.summary = summary;
@@ -609,6 +702,7 @@
 
     saveState();
     renderClassSelects();
+    renderSessionSelects();
     renderTimeline();
     closeModal(els.editModal);
     showToast("已更新事件記錄");
@@ -622,7 +716,16 @@
     }
 
     const hasNotes = state.events.some((ev) => ev.note && ev.note.trim() !== "");
-    const headers = ["發生時間", "賽事組別", "彎道號碼 (Turn)", "涉及車號", "違規事件類型"];
+    const headers = [
+      "發生時間",
+      "賽事組別",
+      "比賽節數",
+      "彎道號碼 (Turn)",
+      "涉及車號",
+      "違規事件類型",
+      "記錄人 (Steward)",
+      "調查狀態",
+    ];
     if (hasNotes) headers.push("備註");
 
     const rows = [headers.map(csvEscape).join(",")];
@@ -630,9 +733,12 @@
       const row = [
         ev.time || "",
         ev.class_name || "",
+        ev.session || "",
         ev.turn || "",
         ev.kart || "N/A",
         ev.summary || "",
+        ev.steward || "",
+        ev.investigated ? "已調查" : "待調查",
       ];
       if (hasNotes) row.push(ev.note || "");
       rows.push(row.map(csvEscape).join(","));
@@ -660,8 +766,13 @@
 
     state.events.forEach((ev, idx) => {
       const kart = ev.kart && ev.kart !== "N/A" ? `#${ev.kart}` : "N/A";
+      const sessPart = ev.session ? `[${ev.session}] ` : "";
+      const stewardPart = ev.steward ? ` (記錄: ${ev.steward})` : "";
+      const invPart = ev.investigated ? " [已調查]" : "";
       const notePart = ev.note ? ` | 備註: ${ev.note}` : "";
-      lines.push(`${idx + 1}. [${ev.time}] ${ev.class_name} | ${ev.turn} | ${kart} — ${ev.summary}${notePart}`);
+      lines.push(
+        `${idx + 1}. [${ev.time}] ${ev.class_name} ${sessPart}| ${ev.turn} | ${kart} — ${ev.summary}${stewardPart}${invPart}${notePart}`
+      );
     });
 
     const text = lines.join("\n");
@@ -698,14 +809,19 @@
     const payload = {
       exported_at: new Date().toISOString(),
       source: "LightsOUT Steward Tools PWA",
+      steward: state.stewardName,
       classes: state.classes,
+      sessions: state.sessions,
       steward_state: {
-        events_data: state.events.map(({ time, class_name, turn, kart, summary, note }) => ({
+        events_data: state.events.map(({ time, class_name, session, turn, kart, summary, note, steward, investigated }) => ({
           time,
           class_name,
+          session: session || "",
           turn,
           kart,
           summary,
+          steward: steward || "",
+          investigated: Boolean(investigated),
           ...(note ? { note } : {}),
         })),
       },
@@ -747,11 +863,18 @@
           id: genId(),
           time: ev.time || "",
           class_name: ev.class_name || state.selectedClass,
+          session: ev.session || state.selectedSession || DEFAULT_SESSIONS[0],
           turn: ev.turn || "T1",
           kart: ev.kart || "N/A",
           summary: ev.summary || "",
           note: ev.note || "",
+          steward: ev.steward || data.steward || "",
+          investigated: Boolean(ev.investigated),
         }));
+
+        if (Array.isArray(data.sessions) && data.sessions.length > 0) {
+          state.sessions = Array.from(new Set([...state.sessions, ...data.sessions.map((s) => String(s).trim()).filter(Boolean)]));
+        }
 
         if (importedClasses.length > 0) {
           state.classes = Array.from(new Set([...importedClasses, ...state.classes]));
@@ -769,6 +892,7 @@
 
         saveState();
         renderClassSelects();
+        renderSessionSelects();
         renderSettingsModal();
         renderTimeline();
         showToast(
@@ -847,22 +971,47 @@
       }
     });
 
-    // Kart controls
+    // Session selection
+    els.sessionSelect.addEventListener("change", () => {
+      state.selectedSession = els.sessionSelect.value;
+      saveState();
+    });
+
+    els.quickAddSessionBtn.addEventListener("click", () => {
+      const name = prompt("請輸入新比賽節數名稱 (例：熱身、反跑決賽、衝刺賽)：");
+      if (name && name.trim()) {
+        const cleaned = name.trim();
+        if (!state.sessions.includes(cleaned)) {
+          state.sessions.push(cleaned);
+        }
+        state.selectedSession = cleaned;
+        saveState();
+        renderSessionSelects();
+        showToast(`已切換至比賽節數：${cleaned}`);
+      }
+    });
+
+    // Kart controls — keep cursor at end so "," and "/" never select existing digits on mobile
     els.kartInput.addEventListener("input", updateRecordPreview);
-    els.kartInput.addEventListener("focus", () => els.kartInput.select());
 
     document.querySelectorAll(".sep-btn").forEach((btn) => {
+      btn.addEventListener("mousedown", (e) => e.preventDefault());
       btn.addEventListener("click", () => {
         const sep = btn.dataset.append || ", ";
         const cur = els.kartInput.value.trim();
         if (cur && !cur.endsWith(",") && !cur.endsWith("/")) {
           els.kartInput.value = cur + sep;
         }
+        const end = els.kartInput.value.length;
         els.kartInput.focus();
+        try {
+          els.kartInput.setSelectionRange(end, end);
+        } catch (_) {}
         updateRecordPreview();
       });
     });
 
+    els.clearKartBtn.addEventListener("mousedown", (e) => e.preventDefault());
     els.clearKartBtn.addEventListener("click", () => {
       els.kartInput.value = "";
       els.kartInput.focus();
@@ -952,6 +1101,11 @@
       renderTimeline();
     });
 
+    els.filterSessionSelect.addEventListener("change", () => {
+      state.filterSession = els.filterSessionSelect.value;
+      renderTimeline();
+    });
+
     els.sortToggleBtn.addEventListener("click", () => {
       state.sortNewestFirst = !state.sortNewestFirst;
       saveState();
@@ -967,6 +1121,7 @@
       if (actionBtn) {
         e.stopPropagation();
         const { action, id } = actionBtn.dataset;
+        if (action === "toggle-investigated") toggleInvestigated(id);
         if (action === "delete") deleteEventById(id);
         if (action === "edit") openEditModal(id);
         return;
@@ -993,6 +1148,54 @@
       const id = els.editEventId.value;
       closeModal(els.editModal);
       deleteEventById(id);
+    });
+
+    // Steward name prompt & settings
+    const openStewardPrompt = () => {
+      els.welcomeStewardInput.value = state.stewardName || "";
+      openModal(els.stewardModal);
+      setTimeout(() => els.welcomeStewardInput.focus(), 80);
+    };
+
+    const submitStewardName = () => {
+      const name = els.welcomeStewardInput.value.trim();
+      if (!name) {
+        alert("請先輸入你的名稱，方便在事件時間軸中標記記錄人！");
+        els.welcomeStewardInput.focus();
+        return;
+      }
+      state.stewardName = name;
+      saveState();
+      renderStewardIdentity();
+      closeModal(els.stewardModal);
+    };
+
+    els.headerStewardBtn.addEventListener("click", openStewardPrompt);
+    els.confirmStewardBtn.addEventListener("click", submitStewardName);
+    els.welcomeStewardInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        submitStewardName();
+      }
+    });
+
+    els.saveStewardBtn.addEventListener("click", () => {
+      const name = els.settingsStewardInput.value.trim();
+      if (!name) {
+        alert("使用者名稱不能為空！");
+        return;
+      }
+      state.stewardName = name;
+      saveState();
+      renderStewardIdentity();
+      showToast(`已更新使用者名稱：${name}`);
+    });
+
+    els.settingsStewardInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        els.saveStewardBtn.click();
+      }
     });
 
     // Settings Modal actions
@@ -1246,7 +1449,9 @@
     loadState();
     applyTheme();
     updateNetworkStatus();
+    renderStewardIdentity();
     renderClassSelects();
+    renderSessionSelects();
     renderTurnGrid();
     renderTrackMap();
     updateRecordPreview();
@@ -1255,6 +1460,13 @@
     startClock();
     bindEvents();
     registerServiceWorker();
+
+    // Ask for steward name on first use
+    if (!state.stewardName) {
+      els.welcomeStewardInput.value = "";
+      openModal(els.stewardModal);
+      setTimeout(() => els.welcomeStewardInput.focus(), 120);
+    }
   }
 
   init();

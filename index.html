@@ -18,7 +18,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png?v=4">
 
   <title>判車助手 · LightsOUT Racing Club</title>
-  <link rel="stylesheet" href="./styles.css?v=4">
+  <link rel="stylesheet" href="./styles.css?v=5">
 </head>
 <body data-theme="dark">
   <div class="app-shell">
@@ -31,7 +31,9 @@
           <h1>判車助手</h1>
           <div class="brand-sub">
             <span class="status-dot" id="networkDot" title="連線狀態"></span>
-            <span id="networkLabel">就緒</span>
+            <button type="button" class="steward-chip" id="headerStewardBtn" title="點擊更改仲裁員名稱">
+              👤 <span id="headerStewardName">未設定</span>
+            </button>
           </div>
         </div>
       </div>
@@ -120,10 +122,18 @@
           </div>
         </div>
 
-        <!-- Row 2: Kart Number -->
-        <div class="field-row field-row-kart">
+        <!-- Row 2: Session & Kart Number -->
+        <div class="field-row field-row-mid">
+          <div class="field-group field-session">
+            <label for="sessionSelect">比賽節數</label>
+            <div class="input-with-btn">
+              <select id="sessionSelect" aria-label="比賽節數"></select>
+              <button type="button" class="mini-btn mini-btn-sm" id="quickAddSessionBtn" title="新增比賽節數">＋</button>
+            </div>
+          </div>
+
           <div class="field-group field-kart">
-            <label for="kartInput">涉及車號 <span class="hint">(留空 = N/A)</span></label>
+            <label for="kartInput">涉及車號 <span class="hint">(留空=N/A)</span></label>
             <div class="kart-input-wrap">
               <input
                 type="text"
@@ -213,11 +223,17 @@
             <span class="count-badge mono" id="eventCountBadge">0</span>
           </div>
           <div class="timeline-controls">
-            <select id="filterClassSelect" class="filter-select" aria-label="篩選組別">
-              <option value="ALL">全部組別</option>
-            </select>
             <button type="button" class="sort-btn" id="sortToggleBtn" title="切換排列順序">最新 ↓</button>
           </div>
+        </div>
+
+        <div class="timeline-filters">
+          <select id="filterClassSelect" class="filter-select" aria-label="篩選組別">
+            <option value="ALL">全部組別</option>
+          </select>
+          <select id="filterSessionSelect" class="filter-select" aria-label="篩選比賽節數">
+            <option value="ALL">全部節數</option>
+          </select>
         </div>
 
         <div class="action-bar">
@@ -262,6 +278,16 @@
           <div class="field-group">
             <label for="editClass">賽事組別</label>
             <select id="editClass"></select>
+          </div>
+        </div>
+        <div class="modal-grid-2">
+          <div class="field-group">
+            <label for="editSession">比賽節數</label>
+            <select id="editSession"></select>
+          </div>
+          <div class="field-group">
+            <label for="editSteward">記錄人 (Steward)</label>
+            <input type="text" id="editSteward" placeholder="Steward 名稱">
           </div>
         </div>
         <div class="modal-grid-2">
@@ -347,6 +373,16 @@
         <button type="button" class="modal-close" data-close-modal="settingsModal" aria-label="關閉">✕</button>
       </div>
       <div class="modal-body">
+        <!-- Steward Identity -->
+        <div class="settings-block">
+          <h4>👤 仲裁員 / 使用者名稱 (Steward)</h4>
+          <p class="settings-desc">每筆新記錄會自動附帶此名稱，方便多名 Steward 整合記錄。</p>
+          <div class="input-with-btn">
+            <input type="text" id="settingsStewardInput" placeholder="輸入你的名稱 (例：Thomas / Steward A)">
+            <button type="button" class="btn-xs btn-primary" id="saveStewardBtn">儲存</button>
+          </div>
+        </div>
+
         <!-- Custom Track Turns Setting -->
         <div class="settings-block">
           <h4>🏁 賽道彎道數量設定 (Turn Number)</h4>
@@ -440,6 +476,33 @@
     </div>
   </div>
 
-  <script src="./app.js?v=4"></script>
+  <!-- Steward Welcome / Name Prompt Modal -->
+  <div class="modal-backdrop hidden" id="stewardModal" role="dialog" aria-modal="true" aria-labelledby="stewardModalTitle">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <h3 id="stewardModalTitle">👤 請輸入使用者名稱</h3>
+      </div>
+      <div class="modal-body">
+        <p class="settings-desc" style="margin-bottom: 4px;">
+          同一場比賽可能有多名 Steward 同時使用，請輸入你的名稱以便在事件時間軸中標記記錄來源。
+        </p>
+        <div class="field-group">
+          <label for="welcomeStewardInput">你的名稱 (Steward Name)</label>
+          <input
+            type="text"
+            id="welcomeStewardInput"
+            placeholder="例如：Thomas / Steward A / 阿明"
+            autocomplete="name"
+          >
+        </div>
+      </div>
+      <div class="modal-footer">
+        <span class="version-label">LightsOUT Steward Tools PWA</span>
+        <button type="button" class="btn-modal btn-primary" id="confirmStewardBtn">開始使用</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="./app.js?v=5"></script>
 </body>
 </html>

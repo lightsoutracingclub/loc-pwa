@@ -1,9 +1,9 @@
-const CACHE_NAME = "loc-steward-pwa-v4";
+const CACHE_NAME = "loc-steward-pwa-v5";
 const ASSETS = [
   "./",
   "./index.html",
-  "./styles.css?v=4",
-  "./app.js?v=4",
+  "./styles.css?v=5",
+  "./app.js?v=5",
   "./manifest.json?v=4",
   "./icons/club-logo.png",
   "./icons/club-logo-white.png?v=4",
