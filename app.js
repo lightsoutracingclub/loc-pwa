@@ -7,6 +7,7 @@
   "use strict";
 
   const STORAGE_KEY = "loc_steward_pwa_state_v1";
+  const SETTINGS_VERSION = 2;
 
   // Exact defaults matching constants.py + steward_helper.py
   const DEFAULT_CLASSES = [
@@ -26,7 +27,7 @@
     events: [], // [{ id, time, class_name, turn, kart, summary, note }]
     classes: [...DEFAULT_CLASSES],
     selectedClass: DEFAULT_CLASSES[0],
-    turnCount: 12,
+    turnCount: 25,
     theme: "dark",
     sortNewestFirst: true,
     filterClass: "ALL",
@@ -239,7 +240,13 @@
       } else {
         state.selectedClass = state.classes[0];
       }
-      if (typeof parsed.turnCount === "number" && parsed.turnCount >= 6 && parsed.turnCount <= 24) {
+      // settingsVersion 2: default turn list changed to T1–T25 (ignore old saved 12)
+      if (
+        parsed.settingsVersion === SETTINGS_VERSION &&
+        typeof parsed.turnCount === "number" &&
+        parsed.turnCount >= 6 &&
+        parsed.turnCount <= 30
+      ) {
         state.turnCount = parsed.turnCount;
       }
       if (parsed.theme === "light" || parsed.theme === "dark") {
@@ -261,7 +268,7 @@
 
   function saveState() {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...state, settingsVersion: SETTINGS_VERSION }));
     } catch (e) {
       console.warn("Failed to save state:", e);
     }
@@ -1211,6 +1218,14 @@
   // ---------------- Service Worker ----------------
   function registerServiceWorker() {
     if ("serviceWorker" in navigator) {
+      // When a new version activates, reload once so HTML/JS/CSS are never mixed
+      const hadController = Boolean(navigator.serviceWorker.controller);
+      let reloaded = false;
+      navigator.serviceWorker.addEventListener("controllerchange", () => {
+        if (!hadController || reloaded) return;
+        reloaded = true;
+        window.location.reload();
+      });
       window.addEventListener("load", () => {
         navigator.serviceWorker.register("./sw.js").catch((err) => {
           console.warn("SW registration failed:", err);
