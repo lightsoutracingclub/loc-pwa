@@ -1,5 +1,5 @@
 /* =========================================================
-   LOC 判車助手 PWA — Application Logic
+   判車助手 — LightsOUT Steward Tools PWA Application Logic
    Full parity with desktop steward_helper.py + mobile UX
    ========================================================= */
 
@@ -7,7 +7,9 @@
   "use strict";
 
   const STORAGE_KEY = "loc_steward_pwa_state_v1";
-  const SETTINGS_VERSION = 2;
+  const SETTINGS_VERSION = 3;
+  const MIN_TURNS = 1;
+  const MAX_TURNS = 40;
 
   // Exact defaults matching constants.py + steward_helper.py
   const DEFAULT_CLASSES = [
@@ -27,21 +29,15 @@
     events: [], // [{ id, time, class_name, turn, kart, summary, note }]
     classes: [...DEFAULT_CLASSES],
     selectedClass: DEFAULT_CLASSES[0],
-    turnCount: 25,
+    turnCount: 12,
     theme: "dark",
     sortNewestFirst: true,
     filterClass: "ALL",
-    customTurns: [],
     trackCollapsed: false,
   };
 
   const TRACK_MAP_KEY = "loc_steward_trackmap_v1";
-  const CUSTOM_TURN_VALUE = "__custom__";
   const DEFAULT_TURN = "T1";
-  const EXTRA_TURNS = [
-    { value: "Pit Lane", label: "Pit Lane (維修區)" },
-    { value: "Start/Finish", label: "起點 / 終點線" },
-  ];
 
   let currentTurn = DEFAULT_TURN;
   let viewerZoom = 1;
@@ -77,7 +73,10 @@
     refreshTimeBtn: $("refreshTimeBtn"),
     kartInput: $("kartInput"),
     clearKartBtn: $("clearKartBtn"),
-    turnSelect: $("turnSelect"),
+
+    turnGrid: $("turnGrid"),
+    turnCountBadge: $("turnCountBadge"),
+    turnConfigShortcutBtn: $("turnConfigShortcutBtn"),
 
     // Track map
     trackUploadLabel: $("trackUploadLabel"),
@@ -97,7 +96,8 @@
     viewerZoomIn: $("viewerZoomIn"),
     viewerZoomOut: $("viewerZoomOut"),
     viewerZoomLabel: $("viewerZoomLabel"),
-    viewerTurnSelect: $("viewerTurnSelect"),
+    viewerTurnGrid: $("viewerTurnGrid"),
+
     recordPreview: $("recordPreview"),
     eventGrid: $("eventGrid"),
     customEventBtn: $("customEventBtn"),
@@ -135,6 +135,9 @@
 
     // Settings Modal
     settingsModal: $("settingsModal"),
+    turnMinusBtn: $("turnMinusBtn"),
+    turnPlusBtn: $("turnPlusBtn"),
+    turnCountInput: $("turnCountInput"),
     turnCountOptions: $("turnCountOptions"),
     newClassInput: $("newClassInput"),
     addClassBtn: $("addClassBtn"),
@@ -163,7 +166,12 @@
     return `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
   }
 
-  // Exact normalization logic from steward_helper.py
+  function clampTurnCount(val) {
+    const n = Math.round(Number(val));
+    if (!Number.isFinite(n)) return 12;
+    return Math.min(MAX_TURNS, Math.max(MIN_TURNS, n));
+  }
+
   function normalizeTurn(raw) {
     const cleaned = (raw || "").trim().toUpperCase();
     if (!cleaned || cleaned === "T") {
@@ -240,23 +248,14 @@
       } else {
         state.selectedClass = state.classes[0];
       }
-      // settingsVersion 2: default turn list changed to T1–T25 (ignore old saved 12)
-      if (
-        parsed.settingsVersion === SETTINGS_VERSION &&
-        typeof parsed.turnCount === "number" &&
-        parsed.turnCount >= 6 &&
-        parsed.turnCount <= 30
-      ) {
-        state.turnCount = parsed.turnCount;
+      if (parsed.settingsVersion === SETTINGS_VERSION && typeof parsed.turnCount === "number") {
+        state.turnCount = clampTurnCount(parsed.turnCount);
       }
       if (parsed.theme === "light" || parsed.theme === "dark") {
         state.theme = parsed.theme;
       }
       if (typeof parsed.sortNewestFirst === "boolean") {
         state.sortNewestFirst = parsed.sortNewestFirst;
-      }
-      if (Array.isArray(parsed.customTurns)) {
-        state.customTurns = parsed.customTurns.filter((t) => typeof t === "string" && t.trim());
       }
       if (typeof parsed.trackCollapsed === "boolean") {
         state.trackCollapsed = parsed.trackCollapsed;
@@ -284,7 +283,7 @@
   function updateNetworkStatus() {
     const online = navigator.onLine;
     els.networkDot.classList.toggle("offline", !online);
-    els.networkLabel.textContent = online ? "就緒 · 可離線" : "離線模式 · 本機自動存檔";
+    els.networkLabel.textContent = online ? "就緒 · 可離線" : "離線模式";
   }
 
   // ---------------- Live Clock ----------------
@@ -326,7 +325,6 @@
 
     els.editClass.innerHTML = optionsHtml;
 
-    // Filter dropdown includes classes currently in events + configured classes
     const filterClasses = Array.from(
       new Set([...state.classes, ...state.events.map((e) => e.class_name).filter(Boolean)])
     );
@@ -339,68 +337,48 @@
     els.filterClassSelect.value = state.filterClass;
   }
 
-  function getTurnValues() {
-    const values = [];
-    for (let i = 1; i <= state.turnCount; i++) values.push(`T${i}`);
-    EXTRA_TURNS.forEach((t) => values.push(t.value));
-    state.customTurns.forEach((t) => values.push(t));
-    return values;
-  }
+  function renderTurnGrid() {
+    const maxNum = state.turnCount;
+    els.turnCountBadge.textContent = String(maxNum);
 
-  function renderTurnSelect() {
-    let turnsHtml = "";
-    for (let i = 1; i <= state.turnCount; i++) {
-      turnsHtml += `<option value="T${i}">T${i}</option>`;
-    }
-    const extraHtml =
-      EXTRA_TURNS.map((t) => `<option value="${escapeHtml(t.value)}">${escapeHtml(t.label)}</option>`).join("") +
-      state.customTurns.map((t) => `<option value="${escapeHtml(t)}">${escapeHtml(t)}</option>`).join("") +
-      `<option value="${CUSTOM_TURN_VALUE}">＋ 自訂位置…</option>`;
-
-    const html =
-      `<optgroup label="彎道 Turn">${turnsHtml}</optgroup>` +
-      `<optgroup label="其他位置">${extraHtml}</optgroup>`;
-
-    if (!getTurnValues().includes(currentTurn)) {
+    // Reset currentTurn if out of new turnCount range
+    const match = /^T(\d+)$/.exec(currentTurn);
+    if (match && Number(match[1]) > maxNum) {
       currentTurn = DEFAULT_TURN;
     }
-    [els.turnSelect, els.viewerTurnSelect].forEach((sel) => {
-      sel.innerHTML = html;
-      sel.value = currentTurn;
+
+    let html = "";
+    for (let i = 1; i <= maxNum; i++) {
+      const label = `T${i}`;
+      const isActive = currentTurn === label;
+      html += `<button type="button" class="turn-btn${isActive ? " active" : ""}" data-turn="${label}">${label}</button>`;
+    }
+    html += `<button type="button" class="turn-btn${currentTurn === "PIT" ? " active" : ""}" data-turn="PIT">Pit</button>`;
+
+    els.turnGrid.innerHTML = html;
+    els.viewerTurnGrid.innerHTML = html;
+    updateRecordPreview();
+  }
+
+  function setTurn(turnStr) {
+    currentTurn = turnStr || DEFAULT_TURN;
+    [els.turnGrid, els.viewerTurnGrid].forEach((container) => {
+      container.querySelectorAll(".turn-btn").forEach((btn) => {
+        btn.classList.toggle("active", btn.dataset.turn === currentTurn);
+      });
     });
     updateRecordPreview();
   }
 
-  function setTurn(value) {
-    currentTurn = value || DEFAULT_TURN;
-    els.turnSelect.value = currentTurn;
-    els.viewerTurnSelect.value = currentTurn;
-    updateRecordPreview();
-  }
-
-  function handleTurnSelectChange(selectEl) {
-    const val = selectEl.value;
-    if (val !== CUSTOM_TURN_VALUE) {
-      setTurn(val);
-      haptic(10);
-      return;
-    }
-    const input = prompt("請輸入自訂位置 (例：T13、Hairpin、Chicane、集車區)：");
-    if (input && input.trim()) {
-      const cleaned = normalizeTurn(input);
-      if (!getTurnValues().includes(cleaned)) {
-        state.customTurns.push(cleaned);
-        saveState();
-      }
-      renderTurnSelect();
-      setTurn(cleaned);
-    } else {
-      setTurn(currentTurn);
-    }
+  function applyTurnCount(newCount) {
+    state.turnCount = clampTurnCount(newCount);
+    saveState();
+    renderTurnGrid();
+    renderSettingsModal();
   }
 
   function updateRecordPreview() {
-    const turn = currentTurn;
+    const turn = currentTurn || DEFAULT_TURN;
     const kart = normalizeKart(els.kartInput.value);
     const kartDisplay = kart === "N/A" ? "N/A" : `#${kart}`;
     els.recordPreview.textContent = `將記錄：${turn} · ${kartDisplay}`;
@@ -411,7 +389,6 @@
     els.eventCountBadge.textContent = String(total);
     els.sortToggleBtn.textContent = state.sortNewestFirst ? "最新 ↓" : "順序 ↑";
 
-    // Build indexed list preserving original chronological index
     let items = state.events.map((ev, idx) => ({ ...ev, seq: idx + 1 }));
     if (state.filterClass !== "ALL") {
       items = items.filter((ev) => ev.class_name === state.filterClass);
@@ -462,6 +439,9 @@
   }
 
   function renderSettingsModal() {
+    if (document.activeElement !== els.turnCountInput) {
+      els.turnCountInput.value = String(state.turnCount);
+    }
     els.turnCountOptions.querySelectorAll(".seg-btn").forEach((btn) => {
       btn.classList.toggle("active", Number(btn.dataset.turns) === state.turnCount);
     });
@@ -592,7 +572,6 @@
     const ev = state.events.find((e) => e.id === id);
     if (!ev) return;
 
-    // Ensure event's class exists in edit dropdown
     if (ev.class_name && !state.classes.includes(ev.class_name)) {
       const opt = document.createElement("option");
       opt.value = ev.class_name;
@@ -659,7 +638,6 @@
       rows.push(row.map(csvEscape).join(","));
     }
 
-    // UTF-8 BOM matching desktop utf-8-sig
     const csvContent = "\uFEFF" + rows.join("\r\n");
     const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
     const filename = `CCTV_Log_${todayStamp()}.csv`;
@@ -675,7 +653,7 @@
     }
 
     const lines = [
-      `【LOC 判車助手 CCTV 事件記錄】(${todayStamp()})`,
+      `【LightsOUT 判車助手 事件記錄】(${todayStamp()})`,
       `共 ${state.events.length} 筆事件：`,
       "",
     ];
@@ -691,7 +669,7 @@
     if (navigator.share) {
       try {
         await navigator.share({
-          title: `LOC 判車助手 CCTV 記錄 (${todayStamp()})`,
+          title: `判車助手 事件記錄 (${todayStamp()})`,
           text,
         });
         return;
@@ -704,7 +682,6 @@
       await navigator.clipboard.writeText(text);
       showToast("已複製事件清單文字，可直接貼上 WhatsApp / 群組！");
     } catch (_) {
-      // Fallback textarea copy
       const ta = document.createElement("textarea");
       ta.value = text;
       ta.style.position = "fixed";
@@ -718,10 +695,9 @@
   }
 
   function exportJsonBackup() {
-    // Compatible with desktop loc_autosave_state.json steward_state schema
     const payload = {
       exported_at: new Date().toISOString(),
-      source: "LOC Steward PWA",
+      source: "LightsOUT Steward Tools PWA",
       classes: state.classes,
       steward_state: {
         events_data: state.events.map(({ time, class_name, turn, kart, summary, note }) => ({
@@ -735,7 +711,7 @@
       },
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json;charset=utf-8" });
-    const filename = `LOC_Steward_Backup_${todayStamp()}.json`;
+    const filename = `LightsOUT_Steward_Backup_${todayStamp()}.json`;
     triggerDownload(blob, filename);
     showToast(`已匯出備份 ${filename}`);
   }
@@ -748,7 +724,6 @@
         let importedClasses = [];
         let importedEvents = [];
 
-        // Support desktop loc_autosave_state.json ballast_tabs
         if (Array.isArray(data.ballast_tabs)) {
           data.ballast_tabs.forEach((t) => {
             if (t && t.tab_title && !importedClasses.includes(t.tab_title)) {
@@ -762,7 +737,6 @@
           });
         }
 
-        // Support both steward_state.events_data and direct events_data
         const rawEvents =
           (data.steward_state && Array.isArray(data.steward_state.events_data) && data.steward_state.events_data) ||
           (Array.isArray(data.events_data) && data.events_data) ||
@@ -837,10 +811,9 @@
     // Header clock toggle live/manual
     els.headerClockBtn.addEventListener("click", () => {
       setLiveMode(!isLiveTime);
-      showToast(isLiveTime ? "已恢復自動即時時間" : "已鎖定手動時間（方便翻查 CCTV 輸入）");
+      showToast(isLiveTime ? "已恢復自動即時時間" : "已鎖定手動時間（方便事後翻查輸入）");
     });
 
-    // Manual time edit switches to manual mode
     els.timeInput.addEventListener("focus", () => {
       if (isLiveTime) {
         setLiveMode(false);
@@ -896,9 +869,23 @@
       updateRecordPreview();
     });
 
-    // Turn dropdowns (main + fullscreen map viewer stay in sync)
-    els.turnSelect.addEventListener("change", () => handleTurnSelectChange(els.turnSelect));
-    els.viewerTurnSelect.addEventListener("change", () => handleTurnSelectChange(els.viewerTurnSelect));
+    // Turn button grids (main + fullscreen viewer)
+    const onTurnBtnClick = (e) => {
+      const btn = e.target.closest(".turn-btn");
+      if (!btn) return;
+      const chosen = btn.dataset.turn;
+      setTurn(chosen);
+      haptic(12);
+    };
+    els.turnGrid.addEventListener("click", onTurnBtnClick);
+    els.viewerTurnGrid.addEventListener("click", onTurnBtnClick);
+
+    // Shortcut to configure turn count
+    els.turnConfigShortcutBtn.addEventListener("click", () => {
+      renderSettingsModal();
+      openModal(els.settingsModal);
+      setTimeout(() => els.turnCountInput.select(), 80);
+    });
 
     // Track map
     els.trackUploadInput.addEventListener("change", (e) => {
@@ -1014,13 +1001,33 @@
       openModal(els.settingsModal);
     });
 
+    els.turnMinusBtn.addEventListener("click", () => {
+      applyTurnCount(state.turnCount - 1);
+      els.turnCountInput.value = String(state.turnCount);
+    });
+
+    els.turnPlusBtn.addEventListener("click", () => {
+      applyTurnCount(state.turnCount + 1);
+      els.turnCountInput.value = String(state.turnCount);
+    });
+
+    els.turnCountInput.addEventListener("change", () => {
+      applyTurnCount(els.turnCountInput.value);
+      els.turnCountInput.value = String(state.turnCount);
+    });
+
+    els.turnCountInput.addEventListener("input", () => {
+      const v = Number(els.turnCountInput.value);
+      if (Number.isFinite(v) && v >= MIN_TURNS && v <= MAX_TURNS) {
+        applyTurnCount(v);
+      }
+    });
+
     els.turnCountOptions.addEventListener("click", (e) => {
       const btn = e.target.closest(".seg-btn");
       if (!btn) return;
-      state.turnCount = Number(btn.dataset.turns);
-      saveState();
-      renderTurnSelect();
-      renderSettingsModal();
+      applyTurnCount(Number(btn.dataset.turns));
+      els.turnCountInput.value = String(state.turnCount);
     });
 
     els.addClassBtn.addEventListener("click", () => {
@@ -1101,7 +1108,7 @@
       els.installBanner.classList.add("hidden");
       els.settingsInstallBtn.classList.add("hidden");
       if (outcome === "accepted") {
-        showToast("🎉 已開始安裝 LOC 判車助手！");
+        showToast("🎉 已開始安裝判車助手！");
       }
     };
 
@@ -1115,7 +1122,7 @@
     window.addEventListener("appinstalled", () => {
       els.installBanner.classList.add("hidden");
       els.settingsInstallBtn.classList.add("hidden");
-      showToast("✅ LOC 判車助手已安裝至主畫面！");
+      showToast("✅ 判車助手已安裝至主畫面！");
     });
   }
 
@@ -1145,7 +1152,6 @@
     els.trackToggleBtn.textContent = state.trackCollapsed ? "展開 ▾" : "收起 ▴";
   }
 
-  // Downscale + compress so the map fits comfortably in localStorage
   function compressImage(file, maxSide, quality) {
     return new Promise((resolve, reject) => {
       const url = URL.createObjectURL(file);
@@ -1158,7 +1164,7 @@
         canvas.width = w;
         canvas.height = h;
         const ctx = canvas.getContext("2d");
-        ctx.fillStyle = "#FFFFFF"; // transparent PNGs get a white background
+        ctx.fillStyle = "#FFFFFF";
         ctx.fillRect(0, 0, w, h);
         ctx.drawImage(img, 0, 0, w, h);
         URL.revokeObjectURL(url);
@@ -1196,7 +1202,6 @@
           alert("無法讀取此圖片，請改用 JPG 或 PNG 格式。");
           return;
         }
-        // Quota exceeded -> retry with smaller size
       }
     }
     alert("圖片太大無法儲存，請先裁切或改用較小的圖片。");
@@ -1210,15 +1215,17 @@
 
   function openViewer() {
     if (!els.viewerImg.getAttribute("src")) return;
-    els.viewerTurnSelect.value = currentTurn;
     setViewerZoom(1);
     openModal(els.viewerModal);
+    const activeBtn = els.viewerTurnGrid.querySelector(".turn-btn.active");
+    if (activeBtn) {
+      activeBtn.scrollIntoView({ block: "nearest", inline: "center" });
+    }
   }
 
   // ---------------- Service Worker ----------------
   function registerServiceWorker() {
     if ("serviceWorker" in navigator) {
-      // When a new version activates, reload once so HTML/JS/CSS are never mixed
       const hadController = Boolean(navigator.serviceWorker.controller);
       let reloaded = false;
       navigator.serviceWorker.addEventListener("controllerchange", () => {
@@ -1240,7 +1247,7 @@
     applyTheme();
     updateNetworkStatus();
     renderClassSelects();
-    renderTurnSelect();
+    renderTurnGrid();
     renderTrackMap();
     updateRecordPreview();
     renderTimeline();

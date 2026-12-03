@@ -4,39 +4,34 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <meta name="theme-color" content="#D9161F" id="metaThemeColor">
-  <meta name="description" content="LightsOUT Racing Club 賽道判車與 CCTV 事件即時記錄工具 (PWA)">
+  <meta name="description" content="LightsOUT Racing Club 判車助手 — 賽道違規與事件即時記錄工具">
 
   <!-- iOS Safari & Mobile PWA Support -->
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="apple-mobile-web-app-title" content="LOC 判車助手">
-  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-title" content="判車助手">
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png?v=4">
 
   <!-- Standard PWA Manifest & Favicon -->
-  <link rel="manifest" href="./manifest.json">
-  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg">
-  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
+  <link rel="manifest" href="./manifest.json?v=4">
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png?v=4">
 
-  <title>LOC 判車助手 · LightsOUT Racing Club</title>
-  <link rel="stylesheet" href="./styles.css?v=3">
+  <title>判車助手 · LightsOUT Racing Club</title>
+  <link rel="stylesheet" href="./styles.css?v=4">
 </head>
 <body data-theme="dark">
   <div class="app-shell">
     <!-- Top Header -->
     <header class="top-bar">
       <div class="brand">
-        <div class="brand-badge" aria-hidden="true">
-          <div class="start-lights">
-            <span></span><span></span><span></span><span></span><span></span>
-          </div>
-          <span class="brand-loc">LOC</span>
-        </div>
+        <img src="./icons/club-logo-white.png?v=4" class="brand-logo" alt="LightsOUT Racing Club">
+        <div class="brand-divider" aria-hidden="true"></div>
         <div class="brand-text">
           <h1>判車助手</h1>
           <div class="brand-sub">
             <span class="status-dot" id="networkDot" title="連線狀態"></span>
-            <span id="networkLabel">就緒 · 可離線</span>
+            <span id="networkLabel">就緒</span>
           </div>
         </div>
       </div>
@@ -49,7 +44,7 @@
         <button type="button" class="icon-btn" id="themeToggleBtn" aria-label="切換日間/夜間模式" title="切換日間高亮 / 夜間賽道模式">
           <span id="themeIcon">☀️</span>
         </button>
-        <button type="button" class="icon-btn" id="settingsBtn" aria-label="設定與同步" title="設定、組別管理與備份">
+        <button type="button" class="icon-btn" id="settingsBtn" aria-label="設定彎道數與組別" title="設定彎道數量、組別管理與備份">
           ⚙️
         </button>
       </div>
@@ -84,7 +79,7 @@
           <label class="track-empty" id="trackEmpty" for="trackUploadInput">
             <span class="track-empty-icon">🏁</span>
             <span><strong>點擊上傳賽道圖</strong></span>
-            <span class="hint">支援相片 / 截圖 (JPG、PNG)，會儲存在本機，離線也能查看</span>
+            <span class="hint">支援相片 / 截圖 (JPG、PNG)，儲存在本機離線可看</span>
           </label>
           <div class="track-map-frame hidden" id="trackMapFrame" title="點擊放大">
             <img id="trackMapImg" alt="賽道圖">
@@ -125,8 +120,8 @@
           </div>
         </div>
 
-        <!-- Row 2: Kart Number & Turn Input -->
-        <div class="field-row field-row-mid">
+        <!-- Row 2: Kart Number -->
+        <div class="field-row field-row-kart">
           <div class="field-group field-kart">
             <label for="kartInput">涉及車號 <span class="hint">(留空 = N/A)</span></label>
             <div class="kart-input-wrap">
@@ -144,14 +139,20 @@
               <button type="button" class="clear-btn" id="clearKartBtn" title="清除車號" aria-label="清除車號">✕</button>
             </div>
           </div>
-
-          <div class="field-group field-turn-box">
-            <label for="turnSelect">發生彎道 <span class="hint">(預設 T1)</span></label>
-            <select id="turnSelect" class="mono turn-select" aria-label="發生彎道"></select>
-          </div>
         </div>
 
-        <!-- 5 Official Quick Events + Custom Event -->
+        <!-- Row 3: Turn Buttons Grid -->
+        <div class="turn-section">
+          <div class="turn-header">
+            <span class="turn-label">發生彎道 <span class="hint">(預設 T1)</span></span>
+            <button type="button" class="turn-cfg-link" id="turnConfigShortcutBtn" title="設定賽道彎道數量">
+              共 <span id="turnCountBadge" class="mono">12</span> 彎 ⚙️
+            </button>
+          </div>
+          <div class="turn-grid" id="turnGrid" role="group" aria-label="選擇發生彎道"></div>
+        </div>
+
+        <!-- Row 4: Compact Quick Event Buttons -->
         <div class="events-section">
           <div class="events-label">
             <span>⚡ 點擊事件立即記錄</span>
@@ -205,10 +206,10 @@
       </section>
 
       <!-- Timeline Section -->
-      <section class="panel timeline-panel" aria-label="即時事件時間軸清單">
+      <section class="panel timeline-panel" aria-label="事件時間軸清單">
         <div class="timeline-header">
           <div class="timeline-title-wrap">
-            <h2>CCTV 事件時間軸</h2>
+            <h2>事件時間軸</h2>
             <span class="count-badge mono" id="eventCountBadge">0</span>
           </div>
           <div class="timeline-controls">
@@ -342,19 +343,35 @@
   <div class="modal-backdrop hidden" id="settingsModal" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
     <div class="modal-sheet modal-sheet-tall">
       <div class="modal-header">
-        <h3 id="settingsTitle">⚙️ 設定、組別與桌面版同步</h3>
+        <h3 id="settingsTitle">⚙️ 賽道設定、組別與同步</h3>
         <button type="button" class="modal-close" data-close-modal="settingsModal" aria-label="關閉">✕</button>
       </div>
       <div class="modal-body">
-        <!-- Track Turns Setting -->
+        <!-- Custom Track Turns Setting -->
         <div class="settings-block">
-          <h4>🏁 彎道下拉選單數量</h4>
+          <h4>🏁 賽道彎道數量設定 (Turn Number)</h4>
+          <p class="settings-desc">根據當前賽道自由輸入彎道總數（1–40），主畫面將即時產生對應的 T1–TN 按鈕：</p>
+          <div class="turn-stepper-row">
+            <button type="button" class="mini-btn" id="turnMinusBtn" aria-label="減少彎道">−</button>
+            <input
+              type="number"
+              id="turnCountInput"
+              class="mono turn-count-input"
+              min="1"
+              max="40"
+              inputmode="numeric"
+              aria-label="賽道彎道數量"
+            >
+            <button type="button" class="mini-btn" id="turnPlusBtn" aria-label="增加彎道">＋</button>
+            <span class="turn-unit">個彎道</span>
+          </div>
           <div class="turns-option-row" id="turnCountOptions">
-            <button type="button" class="seg-btn" data-turns="10">T1–T10</button>
-            <button type="button" class="seg-btn" data-turns="12">T1–T12</button>
-            <button type="button" class="seg-btn" data-turns="16">T1–T16</button>
-            <button type="button" class="seg-btn" data-turns="20">T1–T20</button>
-            <button type="button" class="seg-btn" data-turns="25">T1–T25</button>
+            <button type="button" class="seg-btn" data-turns="8">8 彎</button>
+            <button type="button" class="seg-btn" data-turns="10">10 彎</button>
+            <button type="button" class="seg-btn" data-turns="12">12 彎</button>
+            <button type="button" class="seg-btn" data-turns="16">16 彎</button>
+            <button type="button" class="seg-btn" data-turns="20">20 彎</button>
+            <button type="button" class="seg-btn" data-turns="25">25 彎</button>
           </div>
         </div>
 
@@ -395,7 +412,7 @@
         </div>
       </div>
       <div class="modal-footer">
-        <span class="version-label">LOC Steward PWA v1.0</span>
+        <span class="version-label">LightsOUT Steward Tools PWA</span>
         <button type="button" class="btn-modal btn-primary" data-close-modal="settingsModal">完成</button>
       </div>
     </div>
@@ -417,13 +434,12 @@
         <img id="viewerImg" class="viewer-img" alt="賽道圖">
       </div>
       <div class="viewer-footer">
-        <label for="viewerTurnSelect">發生彎道</label>
-        <select id="viewerTurnSelect" class="mono turn-select" aria-label="發生彎道"></select>
-        <button type="button" class="btn-modal btn-primary" data-close-modal="viewerModal">完成</button>
+        <div class="viewer-turn-strip" id="viewerTurnGrid" role="group" aria-label="選擇發生彎道"></div>
+        <button type="button" class="btn-xs btn-primary" data-close-modal="viewerModal">完成</button>
       </div>
     </div>
   </div>
 
-  <script src="./app.js?v=3"></script>
+  <script src="./app.js?v=4"></script>
 </body>
 </html>

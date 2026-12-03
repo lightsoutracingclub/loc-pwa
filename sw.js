@@ -1,14 +1,15 @@
-const CACHE_NAME = "loc-steward-pwa-v3";
+const CACHE_NAME = "loc-steward-pwa-v4";
 const ASSETS = [
   "./",
   "./index.html",
-  "./styles.css?v=3",
-  "./app.js?v=3",
-  "./manifest.json",
-  "./icons/icon.svg",
-  "./icons/icon-192.png",
-  "./icons/icon-512.png",
-  "./icons/apple-touch-icon.png"
+  "./styles.css?v=4",
+  "./app.js?v=4",
+  "./manifest.json?v=4",
+  "./icons/club-logo.png",
+  "./icons/club-logo-white.png?v=4",
+  "./icons/icon-192.png?v=4",
+  "./icons/icon-512.png?v=4",
+  "./icons/apple-touch-icon.png?v=4"
 ];
 
 self.addEventListener("install", (event) => {
