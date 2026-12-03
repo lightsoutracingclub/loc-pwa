@@ -502,6 +502,13 @@ textarea {
   margin-bottom: 5px;
 }
 
+.turn-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
 .turn-cfg-link {
   border: 1px solid var(--border);
   background: var(--bg-chip);

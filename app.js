@@ -45,7 +45,7 @@
   const TRACK_MAP_KEY = "loc_steward_trackmap_v1";
   const DEFAULT_TURN = "T1";
 
-  let currentTurn = DEFAULT_TURN;
+  let selectedTurns = [];
   let viewerZoom = 1;
 
   let isLiveTime = true;
@@ -85,6 +85,7 @@
 
     turnGrid: $("turnGrid"),
     turnCountBadge: $("turnCountBadge"),
+    clearTurnsBtn: $("clearTurnsBtn"),
     turnConfigShortcutBtn: $("turnConfigShortcutBtn"),
 
     // Track map
@@ -401,37 +402,65 @@
     els.filterClassSelect.value = state.filterClass;
   }
 
+  function turnSortKey(t) {
+    const m = /^T(\d+)$/.exec(t);
+    if (m) return Number(m[1]);
+    if (t === "PIT") return 9999;
+    return 5000;
+  }
+
+  function formatSelectedTurns() {
+    if (selectedTurns.length === 0) return DEFAULT_TURN;
+    return [...selectedTurns].sort((a, b) => turnSortKey(a) - turnSortKey(b)).join("-");
+  }
+
   function renderTurnGrid() {
     const maxNum = state.turnCount;
     els.turnCountBadge.textContent = String(maxNum);
 
-    // Reset currentTurn if out of new turnCount range
-    const match = /^T(\d+)$/.exec(currentTurn);
-    if (match && Number(match[1]) > maxNum) {
-      currentTurn = DEFAULT_TURN;
-    }
+    // Drop any selected turn that exceeds the new turnCount
+    selectedTurns = selectedTurns.filter((t) => {
+      const m = /^T(\d+)$/.exec(t);
+      return !m || Number(m[1]) <= maxNum;
+    });
 
     let html = "";
     for (let i = 1; i <= maxNum; i++) {
       const label = `T${i}`;
-      const isActive = currentTurn === label;
+      const isActive = selectedTurns.includes(label);
       html += `<button type="button" class="turn-btn${isActive ? " active" : ""}" data-turn="${label}">${label}</button>`;
     }
-    html += `<button type="button" class="turn-btn${currentTurn === "PIT" ? " active" : ""}" data-turn="PIT">Pit</button>`;
+    html += `<button type="button" class="turn-btn${selectedTurns.includes("PIT") ? " active" : ""}" data-turn="PIT">Pit</button>`;
 
     els.turnGrid.innerHTML = html;
     els.viewerTurnGrid.innerHTML = html;
+    syncTurnSelectionUI();
+  }
+
+  function syncTurnSelectionUI() {
+    [els.turnGrid, els.viewerTurnGrid].forEach((container) => {
+      container.querySelectorAll(".turn-btn").forEach((btn) => {
+        btn.classList.toggle("active", selectedTurns.includes(btn.dataset.turn));
+      });
+    });
+    els.clearTurnsBtn.classList.toggle("hidden", selectedTurns.length === 0);
     updateRecordPreview();
   }
 
-  function setTurn(turnStr) {
-    currentTurn = turnStr || DEFAULT_TURN;
-    [els.turnGrid, els.viewerTurnGrid].forEach((container) => {
-      container.querySelectorAll(".turn-btn").forEach((btn) => {
-        btn.classList.toggle("active", btn.dataset.turn === currentTurn);
-      });
-    });
-    updateRecordPreview();
+  function toggleTurn(turnStr) {
+    if (!turnStr) return;
+    const idx = selectedTurns.indexOf(turnStr);
+    if (idx >= 0) {
+      selectedTurns.splice(idx, 1);
+    } else {
+      selectedTurns.push(turnStr);
+    }
+    syncTurnSelectionUI();
+  }
+
+  function clearSelectedTurns() {
+    selectedTurns = [];
+    syncTurnSelectionUI();
   }
 
   function applyTurnCount(newCount) {
@@ -442,7 +471,7 @@
   }
 
   function updateRecordPreview() {
-    const turn = currentTurn || DEFAULT_TURN;
+    const turn = formatSelectedTurns();
     const kart = normalizeKart(els.kartInput.value);
     const kartDisplay = kart === "N/A" ? "N/A" : `#${kart}`;
     els.recordPreview.textContent = `將記錄：${turn} · ${kartDisplay}`;
@@ -561,7 +590,7 @@
     const clsStr = els.classSelect.value.trim() || state.classes[0] || "";
     const sessionStr = els.sessionSelect.value.trim() || state.sessions[0] || DEFAULT_SESSIONS[0];
     const kartStr = normalizeKart(els.kartInput.value);
-    const turnStr = currentTurn || DEFAULT_TURN;
+    const turnStr = formatSelectedTurns();
 
     const ev = {
       id: genId(),
@@ -584,7 +613,7 @@
 
     // Reset kart and turn matching desktop steward_helper.py behavior
     els.kartInput.value = "";
-    setTurn(DEFAULT_TURN);
+    clearSelectedTurns();
 
     // Subtle button flash + haptic (no bottom toast bar blocking timeline)
     haptic(28);
@@ -1018,16 +1047,20 @@
       updateRecordPreview();
     });
 
-    // Turn button grids (main + fullscreen viewer)
+    // Turn button grids (multi-select: e.g. T1 + T2 => T1-T2)
     const onTurnBtnClick = (e) => {
       const btn = e.target.closest(".turn-btn");
       if (!btn) return;
-      const chosen = btn.dataset.turn;
-      setTurn(chosen);
+      toggleTurn(btn.dataset.turn);
       haptic(12);
     };
     els.turnGrid.addEventListener("click", onTurnBtnClick);
     els.viewerTurnGrid.addEventListener("click", onTurnBtnClick);
+
+    els.clearTurnsBtn.addEventListener("click", () => {
+      clearSelectedTurns();
+      haptic(10);
+    });
 
     // Shortcut to configure turn count
     els.turnConfigShortcutBtn.addEventListener("click", () => {

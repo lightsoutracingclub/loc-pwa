@@ -18,7 +18,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png?v=4">
 
   <title>判車助手 · LightsOUT Racing Club</title>
-  <link rel="stylesheet" href="./styles.css?v=5">
+  <link rel="stylesheet" href="./styles.css?v=6">
 </head>
 <body data-theme="dark">
   <div class="app-shell">
@@ -154,10 +154,13 @@
         <!-- Row 3: Turn Buttons Grid -->
         <div class="turn-section">
           <div class="turn-header">
-            <span class="turn-label">發生彎道 <span class="hint">(預設 T1)</span></span>
-            <button type="button" class="turn-cfg-link" id="turnConfigShortcutBtn" title="設定賽道彎道數量">
-              共 <span id="turnCountBadge" class="mono">12</span> 彎 ⚙️
-            </button>
+            <span class="turn-label">發生彎道 <span class="hint">(可多選，如 T1+T2 → T1-T2)</span></span>
+            <div class="turn-header-actions">
+              <button type="button" class="turn-cfg-link hidden" id="clearTurnsBtn" title="清除已選彎道">↺ 清除</button>
+              <button type="button" class="turn-cfg-link" id="turnConfigShortcutBtn" title="設定賽道彎道數量">
+                共 <span id="turnCountBadge" class="mono">12</span> 彎 ⚙️
+              </button>
+            </div>
           </div>
           <div class="turn-grid" id="turnGrid" role="group" aria-label="選擇發生彎道"></div>
         </div>
@@ -503,6 +506,6 @@
     </div>
   </div>
 
-  <script src="./app.js?v=5"></script>
+  <script src="./app.js?v=6"></script>
 </body>
 </html>
