@@ -30,7 +30,20 @@
     theme: "dark",
     sortNewestFirst: true,
     filterClass: "ALL",
+    customTurns: [],
+    trackCollapsed: false,
   };
+
+  const TRACK_MAP_KEY = "loc_steward_trackmap_v1";
+  const CUSTOM_TURN_VALUE = "__custom__";
+  const DEFAULT_TURN = "T1";
+  const EXTRA_TURNS = [
+    { value: "Pit Lane", label: "Pit Lane (維修區)" },
+    { value: "Start/Finish", label: "起點 / 終點線" },
+  ];
+
+  let currentTurn = DEFAULT_TURN;
+  let viewerZoom = 1;
 
   let isLiveTime = true;
   let clockTimer = null;
@@ -63,9 +76,27 @@
     refreshTimeBtn: $("refreshTimeBtn"),
     kartInput: $("kartInput"),
     clearKartBtn: $("clearKartBtn"),
-    turnInput: $("turnInput"),
-    resetTurnBtn: $("resetTurnBtn"),
-    turnGrid: $("turnGrid"),
+    turnSelect: $("turnSelect"),
+
+    // Track map
+    trackUploadLabel: $("trackUploadLabel"),
+    trackUploadInput: $("trackUploadInput"),
+    trackViewBtn: $("trackViewBtn"),
+    trackRemoveBtn: $("trackRemoveBtn"),
+    trackToggleBtn: $("trackToggleBtn"),
+    trackBody: $("trackBody"),
+    trackEmpty: $("trackEmpty"),
+    trackMapFrame: $("trackMapFrame"),
+    trackMapImg: $("trackMapImg"),
+
+    // Track map viewer
+    viewerModal: $("viewerModal"),
+    viewerScroll: $("viewerScroll"),
+    viewerImg: $("viewerImg"),
+    viewerZoomIn: $("viewerZoomIn"),
+    viewerZoomOut: $("viewerZoomOut"),
+    viewerZoomLabel: $("viewerZoomLabel"),
+    viewerTurnSelect: $("viewerTurnSelect"),
     recordPreview: $("recordPreview"),
     eventGrid: $("eventGrid"),
     customEventBtn: $("customEventBtn"),
@@ -217,6 +248,12 @@
       if (typeof parsed.sortNewestFirst === "boolean") {
         state.sortNewestFirst = parsed.sortNewestFirst;
       }
+      if (Array.isArray(parsed.customTurns)) {
+        state.customTurns = parsed.customTurns.filter((t) => typeof t === "string" && t.trim());
+      }
+      if (typeof parsed.trackCollapsed === "boolean") {
+        state.trackCollapsed = parsed.trackCollapsed;
+      }
     } catch (e) {
       console.warn("Failed to load state:", e);
     }
@@ -295,27 +332,68 @@
     els.filterClassSelect.value = state.filterClass;
   }
 
-  function renderTurnGrid() {
-    const currentNorm = els.turnInput.value.trim().toUpperCase();
-    let html = "";
-    for (let i = 1; i <= state.turnCount; i++) {
-      const label = `T${i}`;
-      const isActive = currentNorm === label;
-      html += `<button type="button" class="turn-btn${isActive ? " active" : ""}" data-turn="${label}">${label}</button>`;
-    }
-    els.turnGrid.innerHTML = html;
+  function getTurnValues() {
+    const values = [];
+    for (let i = 1; i <= state.turnCount; i++) values.push(`T${i}`);
+    EXTRA_TURNS.forEach((t) => values.push(t.value));
+    state.customTurns.forEach((t) => values.push(t));
+    return values;
   }
 
-  function updateTurnGridHighlight() {
-    const currentNorm = els.turnInput.value.trim().toUpperCase();
-    els.turnGrid.querySelectorAll(".turn-btn").forEach((btn) => {
-      btn.classList.toggle("active", btn.dataset.turn === currentNorm);
+  function renderTurnSelect() {
+    let turnsHtml = "";
+    for (let i = 1; i <= state.turnCount; i++) {
+      turnsHtml += `<option value="T${i}">T${i}</option>`;
+    }
+    const extraHtml =
+      EXTRA_TURNS.map((t) => `<option value="${escapeHtml(t.value)}">${escapeHtml(t.label)}</option>`).join("") +
+      state.customTurns.map((t) => `<option value="${escapeHtml(t)}">${escapeHtml(t)}</option>`).join("") +
+      `<option value="${CUSTOM_TURN_VALUE}">＋ 自訂位置…</option>`;
+
+    const html =
+      `<optgroup label="彎道 Turn">${turnsHtml}</optgroup>` +
+      `<optgroup label="其他位置">${extraHtml}</optgroup>`;
+
+    if (!getTurnValues().includes(currentTurn)) {
+      currentTurn = DEFAULT_TURN;
+    }
+    [els.turnSelect, els.viewerTurnSelect].forEach((sel) => {
+      sel.innerHTML = html;
+      sel.value = currentTurn;
     });
     updateRecordPreview();
   }
 
+  function setTurn(value) {
+    currentTurn = value || DEFAULT_TURN;
+    els.turnSelect.value = currentTurn;
+    els.viewerTurnSelect.value = currentTurn;
+    updateRecordPreview();
+  }
+
+  function handleTurnSelectChange(selectEl) {
+    const val = selectEl.value;
+    if (val !== CUSTOM_TURN_VALUE) {
+      setTurn(val);
+      haptic(10);
+      return;
+    }
+    const input = prompt("請輸入自訂位置 (例：T13、Hairpin、Chicane、集車區)：");
+    if (input && input.trim()) {
+      const cleaned = normalizeTurn(input);
+      if (!getTurnValues().includes(cleaned)) {
+        state.customTurns.push(cleaned);
+        saveState();
+      }
+      renderTurnSelect();
+      setTurn(cleaned);
+    } else {
+      setTurn(currentTurn);
+    }
+  }
+
   function updateRecordPreview() {
-    const turn = normalizeTurn(els.turnInput.value);
+    const turn = currentTurn;
     const kart = normalizeKart(els.kartInput.value);
     const kartDisplay = kart === "N/A" ? "N/A" : `#${kart}`;
     els.recordPreview.textContent = `將記錄：${turn} · ${kartDisplay}`;
@@ -415,7 +493,7 @@
 
     const clsStr = els.classSelect.value.trim() || state.classes[0] || "";
     const kartStr = normalizeKart(els.kartInput.value);
-    const turnStr = normalizeTurn(els.turnInput.value);
+    const turnStr = currentTurn || DEFAULT_TURN;
 
     const ev = {
       id: genId(),
@@ -434,8 +512,7 @@
 
     // Reset kart and turn matching desktop steward_helper.py behavior
     els.kartInput.value = "";
-    els.turnInput.value = "T";
-    updateTurnGridHighlight();
+    setTurn(DEFAULT_TURN);
 
     // Feedback
     haptic(28);
@@ -812,34 +889,32 @@
       updateRecordPreview();
     });
 
-    // Turn controls
-    els.turnInput.addEventListener("input", updateTurnGridHighlight);
-    els.turnInput.addEventListener("focus", () => {
-      if (els.turnInput.value.trim().toUpperCase() === "T") {
-        // Place cursor after T for quick numeric entry
-        setTimeout(() => els.turnInput.setSelectionRange(1, 1), 0);
-      } else {
-        els.turnInput.select();
-      }
-    });
+    // Turn dropdowns (main + fullscreen map viewer stay in sync)
+    els.turnSelect.addEventListener("change", () => handleTurnSelectChange(els.turnSelect));
+    els.viewerTurnSelect.addEventListener("change", () => handleTurnSelectChange(els.viewerTurnSelect));
 
-    els.resetTurnBtn.addEventListener("click", () => {
-      els.turnInput.value = "T";
-      updateTurnGridHighlight();
+    // Track map
+    els.trackUploadInput.addEventListener("change", (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (file) handleTrackMapUpload(file);
+      e.target.value = "";
     });
-
-    els.turnGrid.addEventListener("click", (e) => {
-      const btn = e.target.closest(".turn-btn");
-      if (!btn) return;
-      const chosen = btn.dataset.turn;
-      if (els.turnInput.value.trim().toUpperCase() === chosen) {
-        els.turnInput.value = "T";
-      } else {
-        els.turnInput.value = chosen;
-      }
-      haptic(12);
-      updateTurnGridHighlight();
+    els.trackToggleBtn.addEventListener("click", () => {
+      state.trackCollapsed = !state.trackCollapsed;
+      saveState();
+      renderTrackMap();
     });
+    els.trackRemoveBtn.addEventListener("click", () => {
+      if (!confirm("確定要移除目前的賽道圖嗎？")) return;
+      localStorage.removeItem(TRACK_MAP_KEY);
+      renderTrackMap();
+      showToast("已移除賽道圖");
+    });
+    els.trackViewBtn.addEventListener("click", openViewer);
+    els.trackMapFrame.addEventListener("click", openViewer);
+    els.viewerZoomIn.addEventListener("click", () => setViewerZoom(viewerZoom + 0.5));
+    els.viewerZoomOut.addEventListener("click", () => setViewerZoom(viewerZoom - 0.5));
+    els.viewerImg.addEventListener("dblclick", () => setViewerZoom(viewerZoom > 1 ? 1 : 2));
 
     // Quick Event buttons
     els.eventGrid.addEventListener("click", (e) => {
@@ -937,7 +1012,7 @@
       if (!btn) return;
       state.turnCount = Number(btn.dataset.turns);
       saveState();
-      renderTurnGrid();
+      renderTurnSelect();
       renderSettingsModal();
     });
 
@@ -995,7 +1070,7 @@
     document.querySelectorAll("[data-close-modal]").forEach((btn) => {
       btn.addEventListener("click", () => closeModal($(btn.dataset.closeModal)));
     });
-    [els.editModal, els.customEventModal, els.settingsModal].forEach((backdrop) => {
+    [els.editModal, els.customEventModal, els.settingsModal, els.viewerModal].forEach((backdrop) => {
       backdrop.addEventListener("click", (e) => {
         if (e.target === backdrop) closeModal(backdrop);
       });
@@ -1037,6 +1112,102 @@
     });
   }
 
+  // ---------------- Track Map ----------------
+  function renderTrackMap() {
+    let dataUrl = null;
+    try {
+      dataUrl = localStorage.getItem(TRACK_MAP_KEY);
+    } catch (_) {}
+    const has = Boolean(dataUrl);
+
+    if (has) {
+      els.trackMapImg.src = dataUrl;
+      els.viewerImg.src = dataUrl;
+    } else {
+      els.trackMapImg.removeAttribute("src");
+      els.viewerImg.removeAttribute("src");
+    }
+
+    els.trackMapFrame.classList.toggle("hidden", !has);
+    els.trackEmpty.classList.toggle("hidden", has);
+    els.trackViewBtn.classList.toggle("hidden", !has);
+    els.trackRemoveBtn.classList.toggle("hidden", !has);
+    els.trackUploadLabel.textContent = has ? "📷 更換" : "📷 上傳";
+
+    els.trackBody.classList.toggle("hidden", state.trackCollapsed);
+    els.trackToggleBtn.textContent = state.trackCollapsed ? "展開 ▾" : "收起 ▴";
+  }
+
+  // Downscale + compress so the map fits comfortably in localStorage
+  function compressImage(file, maxSide, quality) {
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        const scale = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
+        const w = Math.max(1, Math.round(img.naturalWidth * scale));
+        const h = Math.max(1, Math.round(img.naturalHeight * scale));
+        const canvas = document.createElement("canvas");
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext("2d");
+        ctx.fillStyle = "#FFFFFF"; // transparent PNGs get a white background
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+        URL.revokeObjectURL(url);
+        resolve(canvas.toDataURL("image/jpeg", quality));
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(url);
+        reject(new Error("無法讀取圖片"));
+      };
+      img.src = url;
+    });
+  }
+
+  async function handleTrackMapUpload(file) {
+    if (!file.type.startsWith("image/")) {
+      alert("請選擇圖片檔案 (JPG / PNG)。");
+      return;
+    }
+    const attempts = [
+      [1800, 0.88],
+      [1400, 0.8],
+      [1000, 0.72],
+    ];
+    for (const [maxSide, quality] of attempts) {
+      try {
+        const dataUrl = await compressImage(file, maxSide, quality);
+        localStorage.setItem(TRACK_MAP_KEY, dataUrl);
+        state.trackCollapsed = false;
+        saveState();
+        renderTrackMap();
+        showToast("✓ 賽道圖已儲存，離線也能查看");
+        return;
+      } catch (err) {
+        if (err && err.message === "無法讀取圖片") {
+          alert("無法讀取此圖片，請改用 JPG 或 PNG 格式。");
+          return;
+        }
+        // Quota exceeded -> retry with smaller size
+      }
+    }
+    alert("圖片太大無法儲存，請先裁切或改用較小的圖片。");
+  }
+
+  function setViewerZoom(z) {
+    viewerZoom = Math.min(4, Math.max(1, z));
+    els.viewerImg.style.width = `${viewerZoom * 100}%`;
+    els.viewerZoomLabel.textContent = `${Math.round(viewerZoom * 100)}%`;
+  }
+
+  function openViewer() {
+    if (!els.viewerImg.getAttribute("src")) return;
+    els.viewerTurnSelect.value = currentTurn;
+    setViewerZoom(1);
+    openModal(els.viewerModal);
+  }
+
   // ---------------- Service Worker ----------------
   function registerServiceWorker() {
     if ("serviceWorker" in navigator) {
@@ -1054,7 +1225,8 @@
     applyTheme();
     updateNetworkStatus();
     renderClassSelects();
-    renderTurnGrid();
+    renderTurnSelect();
+    renderTrackMap();
     updateRecordPreview();
     renderTimeline();
     setLiveMode(true);

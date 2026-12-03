@@ -68,6 +68,31 @@
     </div>
 
     <main class="main-content">
+      <!-- Track Map Panel -->
+      <section class="panel track-panel" id="trackPanel" aria-label="賽道圖">
+        <div class="track-header">
+          <h2>🗺️ 賽道圖 <span class="hint">Track Map</span></h2>
+          <div class="track-actions">
+            <label class="btn-xs btn-ghost file-label" for="trackUploadInput" id="trackUploadLabel">📷 上傳</label>
+            <button type="button" class="btn-xs btn-ghost hidden" id="trackViewBtn" title="全螢幕放大">⛶ 放大</button>
+            <button type="button" class="btn-xs btn-ghost hidden" id="trackRemoveBtn" title="移除賽道圖" aria-label="移除賽道圖">🗑️</button>
+            <button type="button" class="btn-xs btn-ghost" id="trackToggleBtn">收起 ▴</button>
+          </div>
+        </div>
+        <input type="file" id="trackUploadInput" accept="image/*" hidden>
+        <div class="track-body" id="trackBody">
+          <label class="track-empty" id="trackEmpty" for="trackUploadInput">
+            <span class="track-empty-icon">🏁</span>
+            <span><strong>點擊上傳賽道圖</strong></span>
+            <span class="hint">支援相片 / 截圖 (JPG、PNG)，會儲存在本機，離線也能查看</span>
+          </label>
+          <div class="track-map-frame hidden" id="trackMapFrame" title="點擊放大">
+            <img id="trackMapImg" alt="賽道圖">
+            <span class="track-zoom-hint">⛶ 點擊放大</span>
+          </div>
+        </div>
+      </section>
+
       <!-- Quick Recording Panel -->
       <section class="panel record-panel" aria-label="即時事件快速記錄">
         <!-- Row 1: Class & Time -->
@@ -121,25 +146,9 @@
           </div>
 
           <div class="field-group field-turn-box">
-            <label for="turnInput">發生彎道 <span class="hint">(預設 T1)</span></label>
-            <div class="turn-input-wrap">
-              <input
-                type="text"
-                id="turnInput"
-                class="mono turn-input"
-                autocomplete="off"
-                value="T"
-                placeholder="T1"
-                aria-label="發生彎道"
-              >
-              <button type="button" class="clear-btn" id="resetTurnBtn" title="重設彎道" aria-label="重設彎道">↺</button>
-            </div>
+            <label for="turnSelect">發生彎道 <span class="hint">(預設 T1)</span></label>
+            <select id="turnSelect" class="mono turn-select" aria-label="發生彎道"></select>
           </div>
-        </div>
-
-        <!-- Quick Turn Grid -->
-        <div class="turn-grid-wrap">
-          <div class="turn-grid" id="turnGrid" role="group" aria-label="快速選擇彎道"></div>
         </div>
 
         <!-- 5 Official Quick Events + Custom Event -->
@@ -339,7 +348,7 @@
       <div class="modal-body">
         <!-- Track Turns Setting -->
         <div class="settings-block">
-          <h4>🏁 賽道快捷彎道按鈕數量</h4>
+          <h4>🏁 彎道下拉選單數量</h4>
           <div class="turns-option-row" id="turnCountOptions">
             <button type="button" class="seg-btn" data-turns="8">T1–T8</button>
             <button type="button" class="seg-btn" data-turns="10">T1–T10</button>
@@ -388,6 +397,29 @@
       <div class="modal-footer">
         <span class="version-label">LOC Steward PWA v1.0</span>
         <button type="button" class="btn-modal btn-primary" data-close-modal="settingsModal">完成</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Track Map Fullscreen Viewer -->
+  <div class="modal-backdrop viewer-backdrop hidden" id="viewerModal" role="dialog" aria-modal="true" aria-label="賽道圖">
+    <div class="viewer-sheet">
+      <div class="viewer-toolbar">
+        <span class="viewer-title">🗺️ 賽道圖</span>
+        <div class="viewer-zoom">
+          <button type="button" class="mini-btn" id="viewerZoomOut" aria-label="縮小">−</button>
+          <span id="viewerZoomLabel" class="mono">100%</span>
+          <button type="button" class="mini-btn" id="viewerZoomIn" aria-label="放大">＋</button>
+        </div>
+        <button type="button" class="modal-close" data-close-modal="viewerModal" aria-label="關閉">✕</button>
+      </div>
+      <div class="viewer-scroll" id="viewerScroll">
+        <img id="viewerImg" class="viewer-img" alt="賽道圖">
+      </div>
+      <div class="viewer-footer">
+        <label for="viewerTurnSelect">發生彎道</label>
+        <select id="viewerTurnSelect" class="mono turn-select" aria-label="發生彎道"></select>
+        <button type="button" class="btn-modal btn-primary" data-close-modal="viewerModal">完成</button>
       </div>
     </div>
   </div>
